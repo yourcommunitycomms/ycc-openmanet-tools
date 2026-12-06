@@ -161,16 +161,6 @@ public final class MainActivity extends Activity implements Engine.StatusListene
             @Override
             public void onClick(View v) {
                 if (updFound == null) return;
-                if (Build.VERSION.SDK_INT >= 26 && !getPackageManager().canRequestPackageInstalls()) {
-                    DebugLog.i("Update: allow \"Install unknown apps\" for this app, then tap the red line again");
-                    try {
-                        startActivity(new Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
-                                Uri.parse("package:" + getPackageName())));
-                    } catch (Exception e) {
-                        DebugLog.i("Update: could not open the setting (" + e.getMessage() + ")");
-                    }
-                    return;
-                }
                 Updater.download(MainActivity.this, updUrl.getText().toString(), updFound[1]);
             }
         });
@@ -181,7 +171,7 @@ public final class MainActivity extends Activity implements Engine.StatusListene
         Button nativeT = button(r5, "Native Ethernet test");
         root.addView(r5);
         devAuto = new CheckBox(this);
-        devAuto.setText("Hands-free testing: run all tests after each update, upload the log, install updates by themselves");
+        devAuto.setText("Run all tests the first time a new version opens, and upload the log");
         devAuto.setChecked(prefs.getBoolean("devAuto", BuildConfig.DEV_AUTO));
         root.addView(devAuto);
         runAll.setOnClickListener(new View.OnClickListener() {

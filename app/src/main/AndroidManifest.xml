@@ -3,10 +3,6 @@
 
     <uses-feature android:name="android.hardware.usb.host" android:required="false" />
     <uses-permission android:name="android.permission.INTERNET" />
-    <!-- installing an update this app downloaded (Android 8+ asks the user once) -->
-    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
-    <!-- Android 12+: update itself without a prompt (only once it installed the running version itself) -->
-    <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION" />
     <!-- the native Ethernet test looks at Android's networks -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <!-- keeps Android's wired network (the node on USB) up for this app -->
@@ -61,14 +57,6 @@
             android:exported="false">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
-            </intent-filter>
-        </receiver>
-
-        <receiver
-            android:name=".UpdatedReceiver"
-            android:exported="false">
-            <intent-filter>
-                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
             </intent-filter>
         </receiver>
     </application>

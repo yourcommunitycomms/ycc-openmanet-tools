@@ -19,9 +19,8 @@ import java.net.HttpURLConnection;
 import java.net.URL;
 
 /**
- * Hands-free testing: runs every test in the background (foreground service with a notification, so the phone can be
- * put down), uploads the log, then keeps checking for updates. A new version installs itself where Android allows,
- * and the app runs the tests again after the update (see UpdatedReceiver).
+ * Runs every test in the background (foreground service with a notification, so the phone can be put down), then
+ * uploads the log.
  */
 public final class TestService extends Service {
     public static final String EXTRA_REASON = "reason";
@@ -74,7 +73,6 @@ public final class TestService extends Service {
                 public void run() {
                     try {
                         runAll(reason);
-                        watchUpdates();
                     } catch (Throwable t) {
                         DebugLog.i("Tests: stopped by an error: " + t);
                     } finally {
@@ -185,7 +183,7 @@ public final class TestService extends Service {
         }
         DebugLog.i("==== SUMMARY: " + sum);
         DebugLog.i(LogUpload.send(updateUrl(), p("uploadUser", BuildConfig.UPLOAD_USER), p("uploadPass", BuildConfig.UPLOAD_PASS)));
-        note("Tests done, log uploaded. Watching for updates.");
+        note("Tests done, log uploaded.");
     }
 
     private String p(String k, String def) {
@@ -204,22 +202,6 @@ public final class TestService extends Service {
         }
         DebugLog.i("Tests: no USB permission after 2 minutes");
         return false;
-    }
-
-    /** Keeps checking for a newer version (every minute, for 8 hours) and installs it. */
-    private void watchUpdates() {
-        if (!prefs().getBoolean("devAuto", BuildConfig.DEV_AUTO)) return;
-        long until = System.currentTimeMillis() + 8 * 3600 * 1000L;
-        while (System.currentTimeMillis() < until) {
-            ChipDriver.sleep(60000);
-            String[] v = Updater.check(updateUrl());
-            if (v != null && Long.parseLong(v[0]) > BuildConfig.VERSION_CODE) {
-                DebugLog.i("Update: 0.1." + v[0] + " found by the background check, installing");
-                note("Installing update 0.1." + v[0]);
-                Updater.downloadNow(this, updateUrl(), v[1]);
-                ChipDriver.sleep(120000); // if it needs a tap, give the user time; the update ends this process
-            }
-        }
     }
 
     private static String get(String url) {
