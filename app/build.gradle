@@ -1,0 +1,51 @@
+plugins {
+    id 'com.android.application'
+}
+
+def localProps = new Properties()
+def lpf = rootProject.file('local.properties')
+if (lpf.exists()) lpf.withInputStream { localProps.load(it) }
+
+android {
+    namespace 'org.communitycomms.usbnet'
+    compileSdk 34
+
+    defaultConfig {
+        applicationId 'org.communitycomms.usbnet'
+        // USB host API is 12+, VpnService 14+; 16 matches YCC's oldest test phone.
+        minSdk 16
+        targetSdk 34
+        // Minutes since 2026-01-01 (UTC), like YCC.
+        versionCode((int) ((System.currentTimeMillis() - 1767225600000L) / 60000L))
+        versionName '0.1.' + versionCode
+        // The update folder a fresh install checks. Public source leaves it empty (the user types it); a private build
+        // can prefill it with usbnet.updateUrl=... in local.properties (never committed).
+        buildConfigField 'String', 'UPDATE_URL', '"' + (localProps.getProperty('usbnet.updateUrl') ?: '') + '"'
+        // Log upload login (upload-only), prefilled the same way: usbnet.uploadUser / usbnet.uploadPass.
+        buildConfigField 'String', 'UPLOAD_USER', '"' + (localProps.getProperty('usbnet.uploadUser') ?: '') + '"'
+        buildConfigField 'String', 'UPLOAD_PASS', '"' + (localProps.getProperty('usbnet.uploadPass') ?: '') + '"'
+        // Hands-free testing (tests after each update, background update checks): usbnet.devAuto=true in a private build.
+        buildConfigField 'boolean', 'DEV_AUTO', (localProps.getProperty('usbnet.devAuto') ?: 'false')
+        vectorDrawables.generatedDensities = ['mdpi', 'hdpi', 'xhdpi', 'xxhdpi']
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            signingConfig signingConfigs.debug
+        }
+    }
+
+    buildFeatures {
+        buildConfig true
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_1_8
+        targetCompatibility JavaVersion.VERSION_1_8
+    }
+
+    lint {
+        abortOnError false
+    }
+}

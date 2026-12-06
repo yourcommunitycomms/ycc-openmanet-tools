@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Plain icon: a USB plug over a network port, in the YCC colours. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="48dp"
+    android:height="48dp"
+    android:viewportWidth="48"
+    android:viewportHeight="48">
+    <path android:fillColor="#1F3D2B" android:pathData="M4,4h40v40h-40z" />
+    <path android:fillColor="#F0C75E" android:pathData="M20,8h8v10h-8z" />
+    <path android:fillColor="#F0C75E" android:pathData="M16,18h16v8h-16z" />
+    <path android:fillColor="#F0C75E" android:pathData="M22,26h4v6h-4z" />
+    <path android:fillColor="#CFE3D4" android:pathData="M12,32h24v10h-24z" />
+    <path android:fillColor="#1F3D2B" android:pathData="M15,35h3v4h-3zM20,35h3v4h-3zM25,35h3v4h-3zM30,35h3v4h-3z" />
+</vector>

@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- CoreChips (CoreChip-sz) USB Ethernet chips. 0x0fe6 = 4070. 0x9900 = 39168 (HT-HD01 V2), 0x9800 = 38912, 0x9700 = 38656. -->
+<resources>
+    <usb-device vendor-id="4070" product-id="39168" />
+    <usb-device vendor-id="4070" product-id="38912" />
+    <usb-device vendor-id="4070" product-id="38656" />
+</resources>
