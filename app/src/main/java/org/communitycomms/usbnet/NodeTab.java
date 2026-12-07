@@ -34,8 +34,7 @@ final class NodeTab {
     private final Handler ui = new Handler(Looper.getMainLooper());
     final ScrollView view;
     private final TextView usbStatus, nodeInfo, dhcpState;
-    private final EditText host, user, pass;
-    private final CheckBox remember, vpnMode;
+    private final CheckBox vpnMode;
     private final Button noNet, undo;
     private final float dp;
 
@@ -48,14 +47,21 @@ final class NodeTab {
         int pad = (int) (12 * dp);
         box.setPadding(pad, pad / 2, pad, pad);
 
-        // --- USB connection
-        box.addView(head("USB connection"));
+        // --- USB connection (added at the bottom)
+        LinearLayout usbBox = new LinearLayout(a);
+        usbBox.setOrientation(LinearLayout.VERTICAL);
+        usbBox.addView(head("USB connection (HT-HD01 V2 on this phone)"));
+        usbBox.addView(text("1. Turn on \"Fix Heltec's button scripts\" for the node (Heltec HT-HD01 V2 section above; log in first).\n"
+                + "2. Plug the node's USB-C into the phone: the phone powers it. Wait for it to finish booting (a few minutes).\n"
+                + "3. Turn on USB Ethernet mode: its switch in that section, or press the node's button for 1-2 seconds "
+                + "(a short press only: longer holds do other things).\n"
+                + "4. Tap Connect.", 13));
         usbStatus = text("", 14);
-        box.addView(usbStatus);
+        usbBox.addView(usbStatus);
         LinearLayout r = new LinearLayout(a);
         Button connect = btn(r, "Connect");
         Button refresh = btn(r, "Refresh");
-        box.addView(r);
+        usbBox.addView(r);
         connect.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -68,13 +74,13 @@ final class NodeTab {
                 refresh();
             }
         });
-        box.addView(small("Mesh has no internet: only the mesh range goes over the cable. The node's gateway and DNS are "
+        usbBox.addView(small("Mesh has no internet: only the mesh range goes over the cable. The node's gateway and DNS are "
                 + "never used for anything else, so the internet stays on WiFi / mobile data. Other apps (browser, ATAK) use "
                 + "the cable by themselves when WiFi and mobile data are off; while WiFi is on, Android keeps WiFi for them."));
 
         vpnMode = check("Use VPN to force 10.41.x.x over USB HT-HD01", P(App.P_VPN_MODE, false));
-        box.addView(vpnMode);
-        box.addView(small("Off (normal): Android drives the node as wired Ethernet. On: this app drives the chip itself and a "
+        usbBox.addView(vpnMode);
+        usbBox.addView(small("Off (normal): Android drives the node as wired Ethernet. On: this app drives the chip itself and a "
                 + "VPN sends only the mesh range (from the node, or 10.41.0.0/16) through it, so other apps reach the mesh "
                 + "even while WiFi or mobile data is on. Needed only for that; it uses Android's one VPN slot."));
         vpnMode.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
@@ -91,7 +97,7 @@ final class NodeTab {
                 p.edit().putBoolean(App.P_AUTO_ATTACH, on).apply();
             }
         });
-        box.addView(auto);
+        usbBox.addView(auto);
         final CheckBox boot = check("Also at phone start-up (off by default)", P(App.P_BOOT, false));
         boot.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
             @Override
@@ -105,41 +111,41 @@ final class NodeTab {
                         .setPositiveButton("OK", null).show();
             }
         });
-        box.addView(boot);
+        usbBox.addView(boot);
 
-        // --- login
-        box.addView(head("Node login"));
-        host = edit("node address (blank = the one on USB)", p.getString(App.P_HOST, ""), InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
-        user = edit("user", p.getString(App.P_USER, "root"), InputType.TYPE_CLASS_TEXT);
-        pass = edit("password", p.getString(App.P_PASS, ""), InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        box.addView(host);
-        box.addView(user);
-        box.addView(pass);
-        remember = check("Remember the password on this phone", P(App.P_REMEMBER, true));
-        box.addView(remember);
-        LinearLayout lr = new LinearLayout(a);
-        Button login = btn(lr, "Log in and read");
-        box.addView(lr);
-        nodeInfo = text("Not logged in.", 14);
+        // --- connection: one status row (the login itself is in a popup)
+        box.addView(connRow());
+        nodeInfo = text("", 13);
+        nodeInfo.setVisibility(View.GONE);
         box.addView(nodeInfo);
-        login.setOnClickListener(new View.OnClickListener() {
+        // --- node settings
+        LinearLayout om = section(box, "OpenMANET", "om", true);
+        LinearLayout lk = new LinearLayout(a);
+        Button omPage = btn(lk, "OpenMANET page");
+        Button luci = btn(lk, "LuCI page");
+        om.addView(lk);
+        omPage.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                login();
+                openPage(":8080/");
             }
         });
-
-        // --- node settings
-        box.addView(head("This node's settings"));
+        luci.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                openPage("/cgi-bin/luci/");
+            }
+        });
+        om.addView(head("DHCP"));
         dhcpState = text("Log in to read them.", 14);
-        box.addView(dhcpState);
+        om.addView(dhcpState);
         LinearLayout dr = new LinearLayout(a);
         noNet = btn(dr, "This mesh has no internet");
         undo = btn(dr, "Undo");
-        box.addView(dr);
+        om.addView(dr);
         noNet.setEnabled(false);
         undo.setEnabled(false);
-        box.addView(small("\"This mesh has no internet\" stops this node handing out a gateway and DNS server with its "
+        om.addView(small("\"This mesh has no internet\" stops this node handing out a gateway and DNS server with its "
                 + "addresses (DHCP options 3 and 6 sent empty). Every device that gets an address from this node is affected "
                 + "(phones and laptops on its WiFi, Ethernet or USB) once it renews its address. Undo puts back exactly what "
                 + "was there before."));
@@ -156,6 +162,8 @@ final class NodeTab {
             }
         });
 
+        addHd01(box);
+        box.addView(usbBox);
         view = new ScrollView(a);
         view.addView(box);
         refresh();
@@ -182,7 +190,7 @@ final class NodeTab {
                 s = "Connected (native Ethernet): " + eth[0] + " " + eth[1] + (eth[2].length() > 0 ? "\nNode " + eth[2] : "");
             else if (eth != null) s = "Wired network up, waiting for an address from the node…";
             else if (plugged) s = "HT-HD01 plugged in, not connected yet. Tap Connect.";
-            else s = "No HT-HD01 on the USB port. Put the node in USB mode (hold its button about 2 s) and plug it in.";
+            else s = "No HT-HD01 on the USB port yet (see the steps above).";
         }
         usbStatus.setText(s);
     }
@@ -191,22 +199,359 @@ final class NodeTab {
         vpnMode.setChecked(on);
     }
 
-    // ---------------------------------------------------------------- login
+    // ---------------------------------------------------------------- collapsible sections (one per system / brand)
 
-    private String hostOrAuto() {
-        String h = host.getText().toString().trim();
-        if (h.length() > 0) return h;
-        String n = NodeNet.nodeAddress(a);
-        return n != null ? n : "10.41.0.1";
+    /** A heading that opens / closes the section under it; the state is remembered. Returns the section's box. */
+    private LinearLayout section(LinearLayout parent, final String title, final String key, boolean defOpen) {
+        final LinearLayout inner = new LinearLayout(a);
+        inner.setOrientation(LinearLayout.VERTICAL);
+        inner.setPadding((int) (8 * dp), 0, 0, (int) (8 * dp));
+        final TextView h = head("");
+        h.setBackgroundColor(0xff1f3d2b);
+        h.setPadding((int) (8 * dp), (int) (10 * dp), (int) (8 * dp), (int) (10 * dp));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = (int) (12 * dp);
+        parent.addView(h, lp);
+        parent.addView(inner);
+        final Runnable show = new Runnable() {
+            @Override
+            public void run() {
+                boolean open = p.getBoolean("sec_" + key, true);
+                inner.setVisibility(open ? View.VISIBLE : View.GONE);
+                h.setText((open ? "▾ " : "▸ ") + title);
+            }
+        };
+        if (!p.contains("sec_" + key)) p.edit().putBoolean("sec_" + key, defOpen).apply();
+        show.run();
+        h.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                p.edit().putBoolean("sec_" + key, !p.getBoolean("sec_" + key, true)).apply();
+                show.run();
+            }
+        });
+        sections.put(key, show);
+        return inner;
     }
 
-    private void login() {
-        final String h = hostOrAuto(), u = user.getText().toString().trim(), pw = pass.getText().toString();
-        SharedPreferences.Editor ed = p.edit().putString(App.P_HOST, host.getText().toString().trim()).putString(App.P_USER, u)
-                .putBoolean(App.P_REMEMBER, remember.isChecked());
-        ed.putString(App.P_PASS, remember.isChecked() ? pw : "");
-        ed.apply();
-        nodeInfo.setText("Logging in to " + h + "…");
+    private final java.util.Map<String, Runnable> sections = new java.util.HashMap<String, Runnable>();
+
+    private void openSection(String key) {
+        p.edit().putBoolean("sec_" + key, true).apply();
+        Runnable r = sections.get(key);
+        if (r != null) r.run();
+    }
+
+    private void openPage(String path) {
+        String h = App.nodeHost != null ? App.nodeHost : found != null ? found : "";
+        if (h.length() == 0) {
+            for (TextView t : connText) t.setText("No node yet: connect first.");
+            return;
+        }
+        try {
+            a.startActivity(new android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse("http://" + h + path)));
+        } catch (Exception e) {
+            DebugLog.i("No browser: " + e.getMessage());
+        }
+    }
+
+    // ---------------------------------------------------------------- Heltec HT-HD01 V2 (the mods YCC can apply)
+
+    private TextView hdState;
+    private HdFix.State hd;
+    private boolean quietSet;
+    private final android.widget.Switch[] hdSw = new android.widget.Switch[8];
+    private static final String[] HD_WHAT = {"LED and button monitor off", "Time sync (NTP) off", "DNS off", "mDNS off",
+            "USB Ethernet mode (USB-C port instead of the Ethernet socket)", "", "Clear a stale openmanetd lock at start-up",
+            "Fix Heltec's button scripts (errors, log flood, button and USB pins)"};
+
+    private void addHd01(LinearLayout box) {
+        LinearLayout s = section(box, "Heltec HT-HD01 V2", "hd01", false);
+        hdState = text("Log in to read it.", 14);
+        s.addView(hdState);
+        s.addView(head("Fixes (recommended)"));
+        hdSw[7] = sw(s, 7, "Fix Heltec's button scripts (errors, log flood, button and USB pins)",
+                "On OpenMANET 1.8.1, Heltec's button and LED scripts use part-second sleeps (\"sleep 0.1\") the node's shell "
+                        + "rejects: the log fills with \"sleep: invalid number\" about once a second, the load sits at 3-4 and "
+                        + "\"Entry not found\" lines add to it. The button script also reads the button on an unused pin (so the "
+                        + "button did nothing) and drives the Ethernet/USB switch on a HaLow chip pin. On: sleeps become 1 s, the "
+                        + "lookups go quiet, the two missing settings are set, the pins become GPIO14 / GPIO15 as in Heltec's "
+                        + "firmware, and the scripts restart. Runs about a minute after turning it on and at every start (so it "
+                        + "comes back after a reflash). Originals are kept as .orig; off puts them back.");
+        hdSw[6] = sw(s, 6, "Clear a stale openmanetd lock at start-up",
+                "If the node loses power mid-write, openmanetd's database lock stays behind and openmanetd will not start "
+                        + "(\"database is locked\": no OpenMANET page, apps cannot read the node). On: a start-up step removes a "
+                        + "left-over lock before openmanetd starts (only when it is not running).");
+        s.addView(head("Port"));
+        hdSw[4] = sw(s, 4, "USB Ethernet mode (USB-C port instead of the Ethernet socket)",
+                "Heltec's eth/usb setting (the button's short press). On: the node's Ethernet moves from the RJ45 socket to the "
+                        + "USB-C port (CoreChips SR9900 USB network chip); the RJ45 socket stops working. Needs the button script fix.");
+        s.addView(head("Savings (on = saving on)"));
+        hdSw[0] = sw(s, 0, "LED and button monitor off 3 minutes after start-up",
+                "Heltec's scripts poll the button and set the LED constantly. On: 3 minutes after each start they stop and the "
+                        + "LED goes dark; the button then does nothing until the next restart (no USB switch, setup mode or factory reset).");
+        hdSw[2] = sw(s, 2, "DNS on this node off (DHCP stays)",
+                "On: the node stops answering name lookups; devices on its WiFi are told to use the gateway for names instead.");
+        hdSw[1] = sw(s, 1, "Time sync (NTP) off (not recommended)",
+                "NOT RECOMMENDED. On: the NTP client is stopped and not started at boot; the clock drifts and resets on every restart.");
+        hdSw[3] = sw(s, 3, "mDNS (NAME.local) off (not recommended)",
+                "NOT RECOMMENDED. On: avahi is stopped; the node can no longer be found as NAME.local (this app's search uses it last).");
+        for (android.widget.Switch x : hdSw) if (x != null) x.setEnabled(false);
+    }
+
+    private android.widget.Switch sw(LinearLayout box, final int k, String title, String help) {
+        final android.widget.Switch s = new android.widget.Switch(a);
+        s.setText(title);
+        s.setPadding(0, (int) (8 * dp), 0, 0);
+        box.addView(s);
+        box.addView(small(help));
+        s.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
+            @Override
+            public void onCheckedChanged(final CompoundButton b, final boolean on) {
+                if (quietSet) return;
+                if (App.ubus == null || hd == null || (k == 4 && on && !hd.pins)) {
+                    snap(b, !on);
+                    if (k == 4 && hd != null && !hd.pins) hdState.setText("USB Ethernet mode needs the button script fix first.");
+                    return;
+                }
+                String warn = on && (k == 1 || k == 3) ? "Not recommended: this can cause unexpected problems on the node and the mesh.\n\n" : "";
+                if (k == 4) warn = "A phone or computer reaching the node over the cable that is switched off loses it; on the node's "
+                        + "WiFi or over the mesh it keeps it.\n\n";
+                new AlertDialog.Builder(a).setTitle(HD_WHAT[k])
+                        .setMessage(warn + (on ? "Turn ON on " : "Turn OFF (back to normal) on ") + App.nodeHost + "?")
+                        .setPositiveButton(on ? "Turn on" : "Turn off", new DialogInterface.OnClickListener() {
+                            @Override
+                            public void onClick(DialogInterface d, int w) {
+                                hdState.setText("Changing…");
+                                new Thread(new Runnable() {
+                                    @Override
+                                    public void run() {
+                                        try {
+                                            String r = HdFix.apply(App.ubus, k, on);
+                                            DebugLog.i("Node " + App.nodeHost + ": " + (on ? "" : "undo: ") + HD_WHAT[k] + (r == null ? " done" : ": " + r));
+                                            ChipDriver.sleep(k == 7 ? 70000 : 4000); // the script fix runs from cron within a minute
+                                        } catch (Exception e) {
+                                            DebugLog.i("Node " + App.nodeHost + ": " + HD_WHAT[k] + " failed: " + e.getMessage());
+                                        }
+                                        readHd();
+                                    }
+                                }, "omt-hd").start();
+                            }
+                        })
+                        .setNegativeButton("Cancel", new DialogInterface.OnClickListener() {
+                            @Override
+                            public void onClick(DialogInterface d, int w) {
+                                snap(b, !on);
+                            }
+                        })
+                        .setOnCancelListener(new DialogInterface.OnCancelListener() {
+                            @Override
+                            public void onCancel(DialogInterface d) {
+                                snap(b, !on);
+                            }
+                        }).show();
+            }
+        });
+        return s;
+    }
+
+    private void snap(CompoundButton b, boolean v) {
+        quietSet = true;
+        b.setChecked(v);
+        quietSet = false;
+    }
+
+    private void readHd() {
+        final Ubus x = App.ubus;
+        String st;
+        HdFix.State s = null;
+        if (x == null) st = "Log in to read it.";
+        else try {
+            s = HdFix.state(x);
+            if (!s.board.startsWith("heltec,ht-hd01")) st = "The logged-in node is not an HT-HD01 V2 (" + s.board + ").";
+            else st = s.info;
+        } catch (Exception e) {
+            st = "Could not read it: " + e.getMessage();
+        }
+        final String fst = st;
+        final HdFix.State fs = s != null && s.board.startsWith("heltec,ht-hd01") ? s : null;
+        ui.post(new Runnable() {
+            @Override
+            public void run() {
+                hd = fs;
+                hdState.setText(fst);
+                quietSet = true;
+                if (fs != null) {
+                    openSection("hd01");
+                    boolean[] v = {fs.quiet, !fs.ntp, !fs.dns, !fs.mdns, fs.usb, false, fs.omdGuard, fs.fix && !fs.fixOld};
+                    for (int k = 0; k < 8; k++)
+                        if (hdSw[k] != null) {
+                            hdSw[k].setChecked(v[k]);
+                            hdSw[k].setEnabled(k != 4 || fs.pins || fs.usb);
+                        }
+                } else for (android.widget.Switch w : hdSw) if (w != null) w.setEnabled(false);
+                quietSet = false;
+            }
+        });
+    }
+    // ---------------------------------------------------------------- connection (shared by My node and My mesh)
+
+    private final List<TextView> connText = new ArrayList<TextView>();
+    private final List<Button> connBtn = new ArrayList<Button>();
+    private final List<Runnable> onConnect = new ArrayList<Runnable>();
+    private volatile String found, foundVia, busyText, lastErr;
+    private volatile boolean scanning;
+    private long lastScan;
+
+    /** A status row: "Disconnected - no OpenMANET network detected" / "found X via WiFi [Connect]" / "Connected to X [Disconnect]". */
+    View connRow() {
+        LinearLayout r = new LinearLayout(a);
+        r.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        r.setPadding(0, (int) (6 * dp), 0, (int) (6 * dp));
+        TextView t = new TextView(a);
+        t.setTextSize(15);
+        r.addView(t, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
+        Button b = new Button(a);
+        b.setAllCaps(false);
+        r.addView(b);
+        connText.add(t);
+        connBtn.add(b);
+        b.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                if (App.ubus != null) disconnect();
+                else if (busyText != null) return;
+                else if (p.getString(App.P_PASS, "").length() > 0 && (found != null || p.getString(App.P_HOST, "").length() > 0))
+                    connect(found != null ? found : p.getString(App.P_HOST, ""), p.getString(App.P_USER, "root"), p.getString(App.P_PASS, ""));
+                else loginDialog();
+            }
+        });
+        b.setOnLongClickListener(new View.OnLongClickListener() {
+            @Override
+            public boolean onLongClick(View v) {
+                if (App.ubus == null && busyText == null) loginDialog();
+                return true;
+            }
+        });
+        t.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                if (App.ubus == null && busyText == null) rescan();
+            }
+        });
+        showConn();
+        return r;
+    }
+
+    /** Runs on the UI thread after every successful connect (My mesh reads the mesh). */
+    void whenConnected(Runnable r) {
+        onConnect.add(r);
+    }
+
+    private void showConn() {
+        String s, b;
+        if (App.ubus != null) {
+            s = "Connected to " + (App.nodeName != null ? App.nodeName + " (" + App.nodeHost + ")" : App.nodeHost) + via(App.nodeVia);
+            b = "Disconnect";
+        } else if (busyText != null) {
+            s = busyText;
+            b = "Connect";
+        } else if (found != null) {
+            s = "Disconnected: found " + found + via(foundVia);
+            b = "Connect";
+        } else {
+            s = scanning ? "Disconnected: looking for an OpenMANET network…" : "Disconnected: no OpenMANET network detected (tap to look again)";
+            b = "Connect";
+        }
+        if (App.ubus == null && busyText == null && lastErr != null) s += "\n" + lastErr;
+        for (TextView t : connText) t.setText(s);
+        for (Button x : connBtn) {
+            x.setText(b);
+            x.setEnabled(busyText == null);
+        }
+    }
+
+    private static String via(String v) {
+        if (v == null || v.length() == 0) return "";
+        if (v.startsWith("USB")) return " via USB";
+        if (v.startsWith("WiFi")) return " via WiFi";
+        return " via " + v;
+    }
+
+    /** Called every few seconds while the app is open: looks for the node again every 15 s while disconnected. */
+    void tick() {
+        if (App.ubus == null && !scanning && busyText == null && System.currentTimeMillis() - lastScan > 15000) rescan();
+    }
+
+    private void rescan() {
+        if (scanning) return;
+        scanning = true;
+        lastScan = System.currentTimeMillis();
+        showConn();
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                final String[] f = NodeNet.detect(a, true);
+                ui.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        scanning = false;
+                        lastScan = System.currentTimeMillis();
+                        found = f == null ? null : f[0];
+                        foundVia = f == null ? null : f[1];
+                        showConn();
+                    }
+                });
+            }
+        }, "omt-scan").start();
+    }
+
+    /** The popup: address, user, password, remember (off by default), forget. */
+    private void loginDialog() {
+        LinearLayout b = new LinearLayout(a);
+        b.setOrientation(LinearLayout.VERTICAL);
+        int pd = (int) (20 * dp);
+        b.setPadding(pd, pd / 2, pd, 0);
+        String saved = p.getString(App.P_PASS, "");
+        final EditText host = edit("node address", found != null ? found : p.getString(App.P_HOST, ""), InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+        final EditText user = edit("user", p.getString(App.P_USER, "root"), InputType.TYPE_CLASS_TEXT);
+        final EditText pass = edit("password", saved, InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        final CheckBox rem = check("Remember the password on this phone", saved.length() > 0);
+        b.addView(small("Address of the OpenMANET node (filled in when one was found). Its LuCI login: usually root."));
+        b.addView(host);
+        b.addView(user);
+        b.addView(pass);
+        b.addView(rem);
+        AlertDialog.Builder d = new AlertDialog.Builder(a).setTitle("Connect to the node").setView(b)
+                .setPositiveButton("Connect", new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface di, int w) {
+                        String h = host.getText().toString().trim(), u = user.getText().toString().trim(), pw = pass.getText().toString();
+                        if (u.length() == 0) u = "root";
+                        p.edit().putString(App.P_HOST, h).putString(App.P_USER, u).putBoolean(App.P_REMEMBER, rem.isChecked())
+                                .putString(App.P_PASS, rem.isChecked() ? pw : "").apply();
+                        if (h.length() == 0) {
+                            lastErr = "Type the node's address (none was found on the USB cable or WiFi).";
+                            showConn();
+                            return;
+                        }
+                        connect(h, u, pw);
+                    }
+                })
+                .setNegativeButton("Cancel", null);
+        if (saved.length() > 0) d.setNeutralButton("Forget password", new DialogInterface.OnClickListener() {
+            @Override
+            public void onClick(DialogInterface di, int w) {
+                p.edit().putString(App.P_PASS, "").putBoolean(App.P_REMEMBER, false).apply();
+                DebugLog.i("Node: saved password forgotten");
+            }
+        });
+        d.show();
+    }
+
+    private void connect(final String h, final String u, final String pw) {
+        busyText = "Connecting to " + h + "…";
+        showConn();
         new Thread(new Runnable() {
             @Override
             public void run() {
@@ -214,14 +559,48 @@ final class NodeTab {
                 ui.post(new Runnable() {
                     @Override
                     public void run() {
+                        busyText = null;
+                        lastErr = App.ubus != null ? null : out.split("\n")[0] + " Hold Connect to change the address or password.";
+                        nodeInfo.setVisibility(App.ubus != null ? View.VISIBLE : View.GONE);
                         nodeInfo.setText(out);
+                        showConn();
+                        if (App.ubus != null) for (Runnable r : onConnect) r.run();
                     }
                 });
                 readDhcp();
+                readHd();
             }
         }, "omt-login").start();
     }
 
+    private void disconnect() {
+        final Ubus x = App.ubus;
+        App.ubus = null;
+        App.nodeName = null;
+        DebugLog.i("Node: disconnected from " + App.nodeHost);
+        App.nodeHost = null;
+        App.nodePass = null;
+        nodeInfo.setVisibility(View.GONE);
+        lastErr = null;
+        if (x != null) new Thread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    x.logout();
+                } catch (Exception ignored) {
+                }
+            }
+        }).start();
+        lastScan = 0;
+        showConn();
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                readDhcp();
+                readHd();
+            }
+        }).start();
+    }
     private String doLogin(String h, String u, String pw) {
         Ubus x = new Ubus(h, 8000);
         try {
@@ -235,6 +614,7 @@ final class NodeTab {
             return "Login failed: " + e.getMessage();
         }
         App.ubus = x;
+        App.nodeVia = NodeNet.lastRoute;
         App.nodeHost = h;
         App.nodeUser = u;
         App.nodePass = pw;
@@ -243,6 +623,7 @@ final class NodeTab {
         try {
             JSONObject b = x.call("system", "board", null);
             JSONObject rel = b.optJSONObject("release");
+            App.nodeName = b.optString("hostname", null);
             s.append("\nName: ").append(b.optString("hostname", "?"));
             s.append("\nModel: ").append(b.optString("model", "?"));
             if (rel != null) s.append("\nFirmware: ").append(rel.optString("description", rel.optString("version", "?")));
@@ -431,7 +812,7 @@ final class NodeTab {
 
     private TextView small(String s) {
         TextView t = text(s, 12);
-        t.setTextColor(0xffb0bec5);
+        t.setTextColor(0xff9dbba6);
         return t;
     }
 

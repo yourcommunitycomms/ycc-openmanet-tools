@@ -90,7 +90,7 @@ public final class MainActivity extends Activity implements Engine.StatusListene
 
         TextView about = new TextView(this);
         about.setText("Advanced: the app's own USB driver for the HT-HD01 V2's CoreChips SR9900 (used by VPN mode), tests, "
-                + "log upload and updates. Normal use needs nothing here: My node > Connect.");
+                + "log and updates. Normal use needs nothing here: My node > Connect.");
         about.setTextSize(13);
         root.addView(about);
 
@@ -119,6 +119,8 @@ public final class MainActivity extends Activity implements Engine.StatusListene
 
         autoVpn = new CheckBox(this);
         autoVpn.setText("Turn the VPN on by itself once the node gives an address");
+        if (!prefs.getBoolean("vpnPrefsReset1", false)) // the old helper defaulted to VPN on by itself: off once on upgrade
+            prefs.edit().putBoolean("autoVpn", false).putBoolean(App.P_VPN_MODE, false).putBoolean("vpnPrefsReset1", true).apply();
         autoVpn.setChecked(prefs.getBoolean("autoVpn", false));
         root.addView(autoVpn);
         promisc = new CheckBox(this);
@@ -146,7 +148,7 @@ public final class MainActivity extends Activity implements Engine.StatusListene
         r4.addView(upd);
         root.addView(r4);
         updNote = new TextView(this);
-        updNote.setTextColor(0xffff5252);
+        updNote.setTextColor(0xfff0c75e);
         updNote.setTextSize(15);
         updNote.setVisibility(View.GONE);
         root.addView(updNote);
@@ -171,7 +173,7 @@ public final class MainActivity extends Activity implements Engine.StatusListene
         Button nativeT = button(r5, "Native Ethernet test");
         root.addView(r5);
         devAuto = new CheckBox(this);
-        devAuto.setText("Run all tests the first time a new version opens, and upload the log");
+        devAuto.setText("Run all tests the first time a new version opens");
         devAuto.setChecked(prefs.getBoolean("devAuto", BuildConfig.DEV_AUTO));
         root.addView(devAuto);
         runAll.setOnClickListener(new View.OnClickListener() {
@@ -200,26 +202,10 @@ public final class MainActivity extends Activity implements Engine.StatusListene
             }
         });
 
-        Button upload = button(r3, "Upload log");
         Button share = button(r3, "Share log");
         Button help = button(r3, "Help");
         Button clear = button(r3, "Clear log");
         root.addView(r3);
-        upload.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                save();
-                if (uploadUser().length() == 0) uploadLogin();
-                else uploadLog();
-            }
-        });
-        upload.setOnLongClickListener(new View.OnLongClickListener() {
-            @Override
-            public boolean onLongClick(View v) {
-                uploadLogin();
-                return true;
-            }
-        });
 
         logScroll = new ScrollView(this);
         log = new TextView(this);
@@ -255,6 +241,10 @@ public final class MainActivity extends Activity implements Engine.StatusListene
         }
         showTab(tb, pages, prefs.getInt("tab", 0));
         setContentView(outer);
+        if (Build.VERSION.SDK_INT >= 11 && getActionBar() != null) { // the logo in the title bar, as YCC
+            getActionBar().setDisplayShowHomeEnabled(true);
+            getActionBar().setIcon(R.drawable.ic_launcher);
+        }
 
         start.setOnClickListener(new View.OnClickListener() {
             @Override
@@ -321,10 +311,9 @@ public final class MainActivity extends Activity implements Engine.StatusListene
                                 + "Limits: Android allows one VPN at a time (another VPN app turns this off). Broadcast and "
                                 + "multicast to apps through a VPN are not reliable, so apps that only find each other by "
                                 + "broadcast may not see the mesh. The phone's USB port must power the node.\n\n"
-                                + "Upload log sends the debug log to the server in the update address (its upload-only login; "
-                                + "long-press to change it). Share log sends it by any app instead. The log shows each step the "
+                                + "Share log sends the debug log by any app (email, chat, files). The log shows each step the "
                                 + "chip answered, so a failure can be fixed.\n\n"
-                                + "Updates: the address is the folder holding version.txt and the APK (a YCC files server: .../YCC/Updates/usbeth/). "
+                                + "Updates: the address is the folder holding version.txt and the APK (GitHub releases by default, or a YCC files server: .../YCC/Updates/usbeth/). "
                                 + "It checks once each time the app opens; a red line appears when a newer version is there.\n\n"
                                 + "Open source (Apache-2.0), part of Your Community Communications. Version 0.1." + BuildConfig.VERSION_CODE + ".")
                         .setPositiveButton("OK", null).show();
@@ -406,6 +395,10 @@ public final class MainActivity extends Activity implements Engine.StatusListene
     private MeshTab meshTab;
     private boolean askShown;
 
+    NodeTab nodeTab() {
+        return nodeTab;
+    }
+
     UsbManager usb() {
         return um;
     }
@@ -420,6 +413,7 @@ public final class MainActivity extends Activity implements Engine.StatusListene
             pages[k].setVisibility(k == idx ? View.VISIBLE : View.GONE);
             tb[k].setTypeface(null, k == idx ? android.graphics.Typeface.BOLD : android.graphics.Typeface.NORMAL);
             tb[k].setAlpha(k == idx ? 1f : 0.6f);
+            tb[k].setTextColor(k == idx ? 0xfff0c75e : 0xffcfe3d4);
         }
         prefs.edit().putInt("tab", idx).apply();
     }
@@ -646,7 +640,10 @@ public final class MainActivity extends Activity implements Engine.StatusListene
         status.setText(b.toString());
         start.setText(e.running() ? "Stop" : "Start");
         vpn.setText(e.vpnOn ? "VPN off" : "VPN on");
-        if (nodeTab != null) nodeTab.refresh();
+        if (nodeTab != null) {
+            nodeTab.refresh();
+            nodeTab.tick();
+        }
     }
 
     private final Runnable tick = new Runnable() {
@@ -661,49 +658,6 @@ public final class MainActivity extends Activity implements Engine.StatusListene
     protected void onPause() {
         ui.removeCallbacks(tick);
         super.onPause();
-    }
-
-    private String uploadUser() {
-        return prefs.getString("uploadUser", BuildConfig.UPLOAD_USER);
-    }
-
-    private void uploadLog() {
-        final String base = updUrl.getText().toString().trim(), u = uploadUser(), p = prefs.getString("uploadPass", BuildConfig.UPLOAD_PASS);
-        DebugLog.i("Upload: sending the log to " + LogUpload.endpoint(base));
-        new Thread(new Runnable() {
-            @Override
-            public void run() {
-                DebugLog.i(LogUpload.send(base, u, p));
-            }
-        }, "usbnet-upload").start();
-    }
-
-    /** The upload-only user name and password (prefilled in private builds). */
-    private void uploadLogin() {
-        float dp = getResources().getDisplayMetrics().density;
-        LinearLayout l = new LinearLayout(this);
-        l.setOrientation(LinearLayout.VERTICAL);
-        l.setPadding((int) (16 * dp), (int) (8 * dp), (int) (16 * dp), 0);
-        final EditText u = new EditText(this), p = new EditText(this);
-        u.setSingleLine(true);
-        u.setHint("upload user name");
-        u.setText(uploadUser());
-        p.setSingleLine(true);
-        p.setHint(prefs.getString("uploadPass", BuildConfig.UPLOAD_PASS).length() > 0 ? "password (leave empty to keep)" : "password");
-        p.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        l.addView(u);
-        l.addView(p);
-        new AlertDialog.Builder(this).setTitle("Log upload login")
-                .setMessage("The server's upload-only login (it can only add logs). The log goes to the server in the update address.")
-                .setView(l).setPositiveButton("Save and upload", new android.content.DialogInterface.OnClickListener() {
-                    @Override
-                    public void onClick(android.content.DialogInterface d, int w) {
-                        SharedPreferences.Editor e = prefs.edit().putString("uploadUser", u.getText().toString().trim());
-                        if (p.getText().length() > 0) e.putString("uploadPass", p.getText().toString());
-                        e.apply();
-                        uploadLog();
-                    }
-                }).setNegativeButton("Cancel", null).show();
     }
 
     @Override
@@ -734,5 +688,37 @@ public final class MainActivity extends Activity implements Engine.StatusListene
         } catch (Exception ex) {
             DebugLog.i("share failed: " + ex);
         }
+    }
+    // ---------------------------------------------------------------- About (title bar menu)
+
+    @Override
+    public boolean onCreateOptionsMenu(android.view.Menu m) {
+        m.add(0, 1, 0, "About");
+        return true;
+    }
+
+    @Override
+    public boolean onOptionsItemSelected(android.view.MenuItem it) {
+        if (it.getItemId() != 1) return super.onOptionsItemSelected(it);
+        float dp = getResources().getDisplayMetrics().density;
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setGravity(android.view.Gravity.CENTER_HORIZONTAL);
+        int p = (int) (16 * dp);
+        box.setPadding(p, p, p, 0);
+        android.widget.ImageView logo = new android.widget.ImageView(this);
+        logo.setImageResource(R.drawable.ic_launcher);
+        box.addView(logo, new LinearLayout.LayoutParams((int) (96 * dp), (int) (96 * dp)));
+        TextView t = new TextView(this);
+        t.setGravity(android.view.Gravity.CENTER_HORIZONTAL);
+        t.setPadding(0, p / 2, 0, 0);
+        t.setTextIsSelectable(true);
+        t.setText(getString(R.string.app_name) + "\nVersion " + BuildConfig.VERSION_NAME
+                + "\n\nA companion to YCC (Your Community Communications) for OpenMANET nodes and meshes: "
+                + "the HT-HD01 V2 on a phone's USB-C, node fixes and mesh settings.\n\nOpen source, Apache-2.0\n"
+                + "github.com/yourcommunitycomms/ycc-openmanet-tools");
+        box.addView(t);
+        new AlertDialog.Builder(this).setView(box).setPositiveButton("OK", null).show();
+        return true;
     }
 }

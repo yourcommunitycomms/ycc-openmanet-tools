@@ -3,6 +3,8 @@
 
     <uses-feature android:name="android.hardware.usb.host" android:required="false" />
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- updates: hands a downloaded APK to Android's installer (it still asks the user), as YCC does -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <!-- the native Ethernet test looks at Android's networks -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <!-- keeps Android's wired network (the node on USB) up for this app -->
@@ -14,11 +16,19 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
+    <queries>
+        <!-- updates go to Android's own package installer, not to a file manager that claims APKs -->
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:mimeType="application/vnd.android.package-archive" />
+        </intent>
+    </queries>
+
     <application
         android:allowBackup="false"
         android:icon="@drawable/ic_launcher"
         android:label="@string/app_name"
-        android:theme="@android:style/Theme.DeviceDefault"
+        android:theme="@style/AppTheme"
         android:usesCleartextTraffic="true">
 
         <activity
@@ -51,6 +61,12 @@
             android:name=".TestService"
             android:exported="false"
             android:foregroundServiceType="dataSync" />
+
+        <provider
+            android:name=".UpdateProvider"
+            android:authorities="org.communitycomms.usbnet.update"
+            android:exported="false"
+            android:grantUriPermissions="true" />
 
         <receiver
             android:name=".BootReceiver"

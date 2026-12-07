@@ -75,6 +75,8 @@ The pin fix is on the branch
 By hand on the node (SSH as root; back up first; the `.orig` copies let you undo):
 
 ```sh
+# 0. FIRST: save the port target, or the node may switch the RJ45 off at the next start (see "Watch out" below)
+[ -n "$(uci -q get system.@system[0].target)" ] || { uci set system.@system[0].target=eth; uci commit system; }
 cd /ht-service
 for f in checkkey checkstatus config.sh rgb; do [ -f $f ] && cp -p $f $f.orig; done
 # 1. fractional sleeps -> 1 s, quiet uci lookups
@@ -83,7 +85,7 @@ uci set system.@system[0].applied=0; uci set system.@system[0].config=0; uci com
 # 2. the pins: button GPIO14 (526), ETH/USB select GPIO15 (527)
 sed -i -e 's/^PIN=550/PIN=526/' -e 's/gpio 551 /gpio 527 /g' checkkey
 # restart the loops and let go of the MM6108 BUSY line
-for p in checkkey checkstatus; do kill $(pgrep -f /ht-service/$p); /ht-service/$p >/dev/null 2>&1 & done
+for p in checkkey:checkkey checkstatus:checkstat; do n=${p%%:*}; kill $(pgrep -f "^/bin/sh /ht-service/$n"); sleep 1; /etc/init.d/${p##*:} restart; done
 [ -d /sys/class/gpio/gpio551 ] && echo 551 > /sys/class/gpio/unexport
 ```
 
@@ -96,6 +98,30 @@ A reflash puts the old scripts back. This app and YCC keep the fix in `/etc/rc.l
 To switch without the button: `uci set system.@system[0].target=usb; uci commit system; /etc/init.d/checkkey restart`
 (or, to test only, `echo 527 > /sys/class/gpio/export; echo out > /sys/class/gpio/gpio527/direction; echo 1 > /sys/class/gpio/gpio527/value`;
 that one is lost at restart). In USB mode the RJ45 socket stops working.
+
+### Watch out: three more things we hit while fixing it
+
+1. **A fresh flash has no port target, and Heltec's script treats "unset" as USB.** `checkkey` reads
+   `uci -q get system.@system[0].target` (stored in `/etc/config/system`). On a freshly flashed node that option does not
+   exist, and the script's test is "if it is `eth`, Ethernet; otherwise USB". With the old wrong pins this did nothing.
+   **Once the pins are right (526/527), the node switches the port to USB-C at the next start and the RJ45 goes dead**,
+   so a node you reach over its Ethernet cable drops off. Save the target first:
+
+   ```sh
+   uci set system.@system[0].target=eth; uci commit system
+   ```
+
+   (This app and YCC now do that for you, only when it is unset, before the pin fix runs.) If a node has already dropped
+   off, reach it another way (over the mesh, or WiFi), run the line above, then `/etc/init.d/checkkey restart`.
+   The upstream fix would be a one-line default in `checkkey`: treat an empty target as `eth`.
+2. **Don't start the `/ht-service` scripts by hand.** `checkkey` and `checkstatus` are run by procd init scripts
+   (`/etc/init.d/checkkey`, `/etc/init.d/checkstat`) with respawn. If you kill them and start a copy yourself, procd
+   starts another one too, and two loops fight over the pins and the LEDs. Kill them and restart the init script instead
+   (as in the fix above), and check with `pgrep -f "^/bin/sh /ht-service/"` that there is one of each. Also don't put
+   the text `/ht-service/checkkey` in a one-line `ssh node "..."` command that runs `pgrep -f`: it matches its own shell
+   and kills it.
+3. **BusyBox `crond` cuts a crontab line at the first `#`**, even inside quotes. A cron job like
+   `sed -n '/# start/,/# end/p' ...` silently becomes `sed -n '/` and does nothing. Keep `#` out of cron lines.
 
 ### The phone / PC side: vendor chip → universal CDC-ECM
 

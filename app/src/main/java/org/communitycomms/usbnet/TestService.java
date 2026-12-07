@@ -20,7 +20,7 @@ import java.net.URL;
 
 /**
  * Runs every test in the background (foreground service with a notification, so the phone can be put down), then
- * uploads the log.
+ * writes everything to the log.
  */
 public final class TestService extends Service {
     public static final String EXTRA_REASON = "reason";
@@ -182,8 +182,8 @@ public final class TestService extends Service {
             }
         }
         DebugLog.i("==== SUMMARY: " + sum);
-        DebugLog.i(LogUpload.send(updateUrl(), p("uploadUser", BuildConfig.UPLOAD_USER), p("uploadPass", BuildConfig.UPLOAD_PASS)));
-        note("Tests done, log uploaded.");
+        DebugLog.i("Tests: done. Advanced > Share log sends the log.");
+        note("Tests done (Share log sends the log).");
     }
 
     private String p(String k, String def) {

@@ -12,7 +12,7 @@ import java.net.URL;
 
 /**
  * Update check, like YCC's: the update folder holds version.txt (first line = version code, second = APK file name)
- * beside the APK. A newer code -> the browser downloads the APK and Android's installer asks.
+ * beside the APK. A newer code -> the app downloads the APK and opens Android's installer, as YCC does.
  */
 public final class Updater {
     private Updater() {
@@ -63,17 +63,88 @@ public final class Updater {
         return base;
     }
 
+    private static volatile boolean busy;
+
     /**
-     * Opens the new APK's address in the browser, which downloads it; tapping the download opens Android's installer.
-     * The app itself never installs anything (no install permission), like any other sideloaded update.
+     * As YCC does it: downloads the APK inside the app, then opens Android's installer on it (the person taps Install;
+     * Android may first ask to allow installs from this app). Nothing installs by itself, nothing checks in the background.
      */
-    public static void download(Context c, String base, String apk) {
-        String url = folder(base) + apk;
-        DebugLog.i("Update: opening " + url + " in the browser (tap the download when it finishes)");
-        try {
-            c.startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
-        } catch (Exception e) {
-            DebugLog.i("Update: no browser to open it (" + e.getMessage() + ")");
+    public static void download(final Context c, final String base, final String apk) {
+        if (busy) {
+            DebugLog.i("Update: already downloading");
+            return;
         }
+        busy = true;
+        final Context app = c.getApplicationContext();
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    String url = folder(base) + apk;
+                    DebugLog.i("Update: downloading " + url);
+                    java.io.File dir = android.os.Build.VERSION.SDK_INT >= 24 ? UpdateProvider.dir(app) : app.getExternalFilesDir("update");
+                    if (dir == null) dir = UpdateProvider.dir(app);
+                    dir.mkdirs();
+                    for (java.io.File old : dir.listFiles()) old.delete();
+                    java.io.File f = new java.io.File(dir, "update-" + System.currentTimeMillis() / 1000 + ".apk");
+                    HttpURLConnection h = (HttpURLConnection) new URL(url).openConnection();
+                    h.setConnectTimeout(8000);
+                    h.setReadTimeout(20000);
+                    h.setUseCaches(false);
+                    int code = h.getResponseCode();
+                    if (code != 200) {
+                        DebugLog.i("Update: download answered " + code);
+                        h.disconnect();
+                        return;
+                    }
+                    InputStream in = h.getInputStream();
+                    java.io.OutputStream o = new java.io.FileOutputStream(f);
+                    byte[] b = new byte[16384];
+                    int n;
+                    long total = 0;
+                    while ((n = in.read(b)) > 0) {
+                        o.write(b, 0, n);
+                        total += n;
+                    }
+                    o.close();
+                    h.disconnect();
+                    f.setReadable(true, false);
+                    DebugLog.i("Update: downloaded " + total + " bytes, opening Android's installer");
+                    Intent i = new Intent(Intent.ACTION_VIEW);
+                    if (android.os.Build.VERSION.SDK_INT >= 24) {
+                        i.setDataAndType(UpdateProvider.uri(f), "application/vnd.android.package-archive");
+                        i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                    } else i.setDataAndType(Uri.fromFile(f), "application/vnd.android.package-archive");
+                    i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    app.startActivity(toSystemInstaller(app, i));
+                } catch (Exception e) {
+                    DebugLog.i("Update: failed (" + e + ")");
+                } finally {
+                    busy = false;
+                }
+            }
+        }, "omt-update").start();
     }
-}
+
+    /**
+     * Sends an install intent to Android's own package installer, not to whatever app claims APK files (some file
+     * managers / zip viewers do, and then the update only opens the APK's contents). Falls back to the plain intent.
+     */
+    public static Intent toSystemInstaller(Context c, Intent i) {
+        try {
+            android.content.pm.PackageManager pm = c.getPackageManager();
+            String best = null;
+            for (android.content.pm.ResolveInfo r : pm.queryIntentActivities(i, 0)) {
+                if (r.activityInfo == null || (r.activityInfo.applicationInfo.flags & android.content.pm.ApplicationInfo.FLAG_SYSTEM) == 0) continue;
+                String p = r.activityInfo.packageName;
+                if (p.contains("packageinstaller")) {
+                    best = p;
+                    break;
+                }
+                if (best == null) best = p;
+            }
+            if (best != null) i.setPackage(best);
+        } catch (RuntimeException ignored) {
+        }
+        return i;
+    }}

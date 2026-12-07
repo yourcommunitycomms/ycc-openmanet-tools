@@ -33,15 +33,15 @@ final class MeshTab {
         box.setOrientation(LinearLayout.VERTICAL);
         int pad = (int) (12 * dp);
         box.setPadding(pad, pad / 2, pad, pad);
+        box.addView(a.nodeTab().connRow()); // the same connection as My node
         Button read = new Button(a);
         read.setAllCaps(false);
-        read.setText("Read the mesh");
-        box.addView(read);
-        box.addView(head("HaLow radio (this node)", dp));
+        read.setText("Read the mesh again");
+        box.addView(read);        box.addView(head("HaLow radio (this node)", dp));
         radio = new TextView(a);
         radio.setTextSize(14);
         radio.setTextIsSelectable(true);
-        radio.setText("Log in on My node, then tap Read the mesh.");
+        radio.setText("Connect to a node to read its mesh.");
         box.addView(radio);
         box.addView(head("Nodes", dp));
         nodes = new TextView(a);
@@ -50,7 +50,7 @@ final class MeshTab {
         box.addView(nodes);
         TextView next = new TextView(a);
         next.setTextSize(12);
-        next.setTextColor(0xffb0bec5);
+        next.setTextColor(0xff9dbba6);
         next.setPadding(0, pad, 0, 0);
         next.setText("Coming next: change the channel, width, mesh name and password for the whole mesh, node by node (with "
                 + "Retry / Skip / Undo, as in YCC's Mesh controller), and change the mesh's IP range.");
@@ -58,6 +58,12 @@ final class MeshTab {
         read.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
+                read();
+            }
+        });
+        a.nodeTab().whenConnected(new Runnable() {
+            @Override
+            public void run() {
                 read();
             }
         });
@@ -86,7 +92,7 @@ final class MeshTab {
     void read() {
         final String h = App.nodeHost, u = App.nodeUser, pw = App.nodePass;
         if (h == null) {
-            radio.setText("Log in on My node first (the same login is used here).");
+            radio.setText("Not connected: tap Connect above.");
             return;
         }
         radio.setText("Reading " + h + "…");

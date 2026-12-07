@@ -27,5 +27,5 @@ public final class App {
 
     /** The logged-in node (null until My node > Log in). */
     static volatile Ubus ubus;
-    static volatile String nodeHost, nodeUser, nodePass;
+    static volatile String nodeHost, nodeUser, nodePass, nodeName, nodeVia;
 }

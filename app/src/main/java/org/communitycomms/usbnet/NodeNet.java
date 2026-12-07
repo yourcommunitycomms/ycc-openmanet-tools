@@ -127,17 +127,115 @@ public final class NodeNet {
 
     public static volatile String lastRoute = "";
 
-    /** A private address goes over the wired network when there is one; otherwise the ordinary route (WiFi, VPN). */
+    /**
+     * A private address goes over the WiFi / wired network whose subnet holds it (an OpenMANET WiFi without internet is
+     * not the default network while mobile data is up), else over the wired network, else the ordinary route (VPN).
+     */
     public static HttpURLConnection open(Context c, URL u) throws IOException {
         if (Build.VERSION.SDK_INT >= 21 && c != null && privateV4(u.getHost())) {
-            Network n = ethernet(c);
-            if (n != null) {
-                lastRoute = "USB Ethernet";
-                return (HttpURLConnection) n.openConnection(u);
-            }
+            Network n = networkFor(c, u.getHost());
+            if (n == null) n = ethernet(c);
+            if (n != null) return (HttpURLConnection) n.openConnection(u);
         }
         lastRoute = "default route";
         return (HttpURLConnection) u.openConnection();
+    }
+
+    /** The WiFi or wired network whose own subnet holds this address (sets lastRoute), or null. */
+    @TargetApi(21)
+    static Network networkFor(Context c, String host) {
+        if (Build.VERSION.SDK_INT < 21) return null;
+        int ip;
+        try {
+            ip = NetStack.parseIp(host);
+        } catch (Exception e) {
+            return null;
+        }
+        ConnectivityManager cm = (ConnectivityManager) c.getSystemService(Context.CONNECTIVITY_SERVICE);
+        try {
+            for (Network n : cm.getAllNetworks()) {
+                NetworkCapabilities nc = cm.getNetworkCapabilities(n);
+                if (nc == null) continue;
+                boolean eth = nc.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET), wifi = nc.hasTransport(NetworkCapabilities.TRANSPORT_WIFI);
+                if (!eth && !wifi) continue;
+                LinkProperties lp = cm.getLinkProperties(n);
+                if (lp == null) continue;
+                for (LinkAddress la : lp.getLinkAddresses()) {
+                    if (!(la.getAddress() instanceof Inet4Address)) continue;
+                    int pre = la.getPrefixLength(), m = pre == 0 ? 0 : -1 << (32 - pre);
+                    if ((NetStack.parseIp(la.getAddress().getHostAddress()) & m) == (ip & m)) {
+                        lastRoute = (eth ? "USB Ethernet " : "WiFi ") + lp.getInterfaceName();
+                        return n;
+                    }
+                }
+            }
+        } catch (RuntimeException ignored) {
+        }
+        return null;
+    }
+
+    /** Does host:port accept a connection (over the network that holds it)? */
+    static boolean probe(Context c, String host, int port, int ms) {
+        java.net.Socket s = null;
+        try {
+            Network n = Build.VERSION.SDK_INT >= 21 ? networkFor(c, host) : null;
+            s = n != null && Build.VERSION.SDK_INT >= 21 ? n.getSocketFactory().createSocket() : new java.net.Socket();
+            s.connect(new java.net.InetSocketAddress(host, port), ms);
+            return true;
+        } catch (Exception e) {
+            return false;
+        } finally {
+            try {
+                if (s != null) s.close();
+            } catch (Exception ignored) {
+            }
+        }
+    }
+
+    /**
+     * Finds the OpenMANET node this phone is connected to: the gateway of the USB cable, then of each WiFi, then the
+     * VPN lease, then openmanet.local. The first that answers on openmanetd's port 8080 (else the web port 80) wins.
+     * Returns {address, how it was found} or null. Call off the UI thread.
+     */
+    public static String[] detect(Context c) {
+        return detect(c, false);
+    }
+
+    /** strict: only a node with openmanetd (port 8080) or openmanet.local counts, and nothing is logged (the background scan). */
+    public static String[] detect(Context c, boolean strict) {
+        java.util.List<String[]> cand = new java.util.ArrayList<String[]>();
+        if (Build.VERSION.SDK_INT >= 21) {
+            ConnectivityManager cm = (ConnectivityManager) c.getSystemService(Context.CONNECTIVITY_SERVICE);
+            for (int pass = 0; pass < 2; pass++)
+                try {
+                    for (Network n : cm.getAllNetworks()) {
+                        NetworkCapabilities nc = cm.getNetworkCapabilities(n);
+                        if (nc == null || !nc.hasTransport(pass == 0 ? NetworkCapabilities.TRANSPORT_ETHERNET : NetworkCapabilities.TRANSPORT_WIFI)) continue;
+                        LinkProperties lp = cm.getLinkProperties(n);
+                        if (lp == null) continue;
+                        for (RouteInfo ri : lp.getRoutes())
+                            if (ri.getGateway() instanceof Inet4Address && !ri.getGateway().isAnyLocalAddress()) {
+                                cand.add(new String[]{ri.getGateway().getHostAddress(), (pass == 0 ? "USB Ethernet " : "WiFi ") + lp.getInterfaceName()});
+                                break;
+                            }
+                    }
+                } catch (RuntimeException ignored) {
+                }
+        }
+        NetStack s = Engine.get().stack();
+        NetStack.Lease l = s == null ? null : s.lease();
+        if (l != null) cand.add(new String[]{NetStack.ipStr(l.router != 0 ? l.router : l.server), "VPN link"});
+        for (int port : strict ? new int[]{OmApi.PORT} : new int[]{OmApi.PORT, 80})
+            for (String[] x : cand) {
+                if (privateV4(x[0]) && probe(c, x[0], port, 1500)) {
+                    if (!strict) DebugLog.i("Node: found " + x[0] + " (" + x[1] + ", port " + port + ")");
+                    return new String[]{x[0], x[1] + (port == OmApi.PORT ? (strict ? "" : ", openmanetd") : ", web page only")};
+                }
+            }
+        String m = OmApi.mdnsLookup("openmanet", 2000);
+        if (m != null) return new String[]{m, "openmanet.local"};
+        if (!strict) DebugLog.i("Node: none found (tried " + cand.size() + " gateway(s) and openmanet.local)");
+        return null;
     }
 
     /**
