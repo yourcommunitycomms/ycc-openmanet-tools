@@ -24,7 +24,29 @@ final class MeshTab {
     private final MainActivity a;
     private final Handler ui = new Handler(Looper.getMainLooper());
     final ScrollView view;
-    private final TextView radio, nodes;
+    private final TextView radio, nodes, offHead, offline;
+    private final android.widget.CheckBox hideOff;
+    private final Button forgetB, unforgetB;
+    private volatile MeshNodeList last;
+
+    /** Shows the last read node list: online nodes, then the offline ones (folded away while Hide offline is on). */
+    private void showList() {
+        MeshNodeList l = last;
+        if (l == null) return;
+        nodes.setText(l.onlineText());
+        boolean any = !l.offline.isEmpty();
+        boolean hide = hideOff.isChecked();
+        offHead.setVisibility(any ? View.VISIBLE : View.GONE);
+        hideOff.setVisibility(any ? View.VISIBLE : View.GONE);
+        offHead.setText((hide ? "▸ " : "▾ ") + "Offline / not seen recently (" + l.offline.size() + ")"
+                + (hide ? "  – tap to show" : ""));
+        offline.setVisibility(any && !hide ? View.VISIBLE : View.GONE);
+        offline.setText(l.offlineText() + "\n\nOld entries the mesh still remembers (no route, or not heard from for over 5 minutes). "
+                + "Change the mesh leaves them out.");
+        forgetB.setVisibility(any && !hide ? View.VISIBLE : View.GONE);
+        unforgetB.setVisibility(l.forgotten > 0 ? View.VISIBLE : View.GONE);
+        unforgetB.setText("Show forgotten (" + l.forgotten + ")");
+    }
 
     MeshTab(MainActivity a) {
         this.a = a;
@@ -48,12 +70,87 @@ final class MeshTab {
         nodes.setTextSize(14);
         nodes.setTextIsSelectable(true);
         box.addView(nodes);
+        offHead = new TextView(a);
+        offHead.setTextSize(15);
+        offHead.setPadding(0, (int) (10 * dp), 0, (int) (2 * dp));
+        offHead.setVisibility(View.GONE);
+        box.addView(offHead);
+        hideOff = new android.widget.CheckBox(a);
+        hideOff.setText("Hide offline nodes");
+        hideOff.setChecked(App.prefs(a).getBoolean("meshHideOffline", true));
+        hideOff.setVisibility(View.GONE);
+        box.addView(hideOff);
+        offline = new TextView(a);
+        offline.setTextSize(13);
+        offline.setTextColor(0xffa0a0a0);
+        offline.setTextIsSelectable(true);
+        box.addView(offline);
+        LinearLayout fr = new LinearLayout(a);
+        forgetB = new Button(a);
+        forgetB.setAllCaps(false);
+        forgetB.setText("Forget these offline nodes");
+        unforgetB = new Button(a);
+        unforgetB.setAllCaps(false);
+        fr.addView(forgetB);
+        fr.addView(unforgetB);
+        box.addView(fr);
+        forgetB.setVisibility(View.GONE);
+        unforgetB.setVisibility(View.GONE);
+        hideOff.setOnCheckedChangeListener(new android.widget.CompoundButton.OnCheckedChangeListener() {
+            @Override
+            public void onCheckedChanged(android.widget.CompoundButton b, boolean on) {
+                App.prefs(MeshTab.this.a).edit().putBoolean("meshHideOffline", on).apply();
+                showList();
+            }
+        });
+        offHead.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                hideOff.setChecked(!hideOff.isChecked());
+            }
+        });
+        forgetB.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                final MeshNodeList l = last;
+                if (l == null || l.offline.isEmpty()) return;
+                new android.app.AlertDialog.Builder(MeshTab.this.a).setTitle("Forget " + l.offline.size() + " offline node(s)?")
+                        .setMessage("They are hidden on this phone only (the mesh keeps its own list). A forgotten node shows "
+                                + "again as soon as it is back on the mesh.\n\n" + l.offlineText())
+                        .setPositiveButton("Forget", new android.content.DialogInterface.OnClickListener() {
+                            @Override
+                            public void onClick(android.content.DialogInterface d, int w) {
+                                MeshNodeList.forget(App.prefs(MeshTab.this.a), l.offline);
+                                read();
+                            }
+                        }).setNegativeButton("Cancel", null).show();
+            }
+        });
+        unforgetB.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                MeshNodeList.unforgetAll(App.prefs(MeshTab.this.a));
+                read();
+            }
+        });
+        Button change = new Button(a);
+        change.setAllCaps(false);
+        change.setText("Change the mesh (every node, one by one)…");
+        change.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                MeshTab.this.a.startActivity(new android.content.Intent(MeshTab.this.a, MeshCtlActivity.class));
+            }
+        });
+        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        clp.topMargin = pad;
+        box.addView(change, clp);
         TextView next = new TextView(a);
         next.setTextSize(12);
         next.setTextColor(0xff9dbba6);
-        next.setPadding(0, pad, 0, 0);
-        next.setText("Coming next: change the channel, width, mesh name and password for the whole mesh, node by node (with "
-                + "Retry / Skip / Undo, as in YCC's Mesh controller), and change the mesh's IP range.");
+        next.setText("Every node green / red, then change the channel and width, country, mesh name, mesh password or the "
+                + "mesh's IP range on all of them, one node at a time (farthest first, this node last), with a check before each "
+                + "node, Retry / Skip / Stop, and Undo. It uses the login from My node; nothing is saved.");
         box.addView(next);
         read.setOnClickListener(new View.OnClickListener() {
             @Override
@@ -138,30 +235,30 @@ final class MeshTab {
                     set(radio, "Radio: " + e.getMessage());
                 }
                 try {
-                    Map<String, String> list = new LinkedHashMap<String, String>();
                     JSONObject topo = api.call(OmApi.TOPOLOGY + "GetMeshTopology", new JSONObject()).optJSONObject("topology");
-                    JSONArray tn = topo == null ? null : topo.optJSONArray("nodes");
-                    for (int i = 0; tn != null && i < tn.length(); i++) {
-                        JSONObject o = tn.getJSONObject(i);
-                        list.put(o.optString("hostname", o.optString("mac", "?")), o.optString("mac", ""));
-                    }
-                    Map<String, String> ips = new LinkedHashMap<String, String>();
+                    JSONArray ln = null, nb = null;
                     try {
-                        JSONArray ln = api.call(OmApi.NODES + "ListNodes", new JSONObject()).optJSONArray("nodes");
-                        for (int i = 0; ln != null && i < ln.length(); i++) {
-                            JSONObject o = ln.getJSONObject(i);
-                            ips.put(o.optString("hostname", ""), o.optString("ipaddr", ""));
-                            if (!list.containsKey(o.optString("hostname", ""))) list.put(o.optString("hostname", ""), o.optString("mac", ""));
-                        }
+                        ln = api.call(OmApi.NODES + "ListNodes", new JSONObject()).optJSONArray("nodes");
                     } catch (Exception ignored) {
                     }
-                    StringBuilder b = new StringBuilder();
-                    for (Map.Entry<String, String> e : list.entrySet()) {
-                        String ip = ips.get(e.getKey());
-                        b.append("• ").append(e.getKey()).append(ip != null && ip.length() > 0 ? "  " + ip : "")
-                                .append(e.getValue().length() > 0 ? "  (" + e.getValue() + ")" : "").append('\n');
+                    try {
+                        JSONObject r = api.call("openmanet.service.v1.MeshNeighborService/ListMeshNeighbors", new JSONObject());
+                        for (java.util.Iterator<String> it = r.keys(); it.hasNext() && nb == null; ) nb = r.optJSONArray(it.next());
+                    } catch (Exception ignored) {
                     }
-                    set(nodes, list.isEmpty() ? "No nodes reported." : list.size() + " node(s):\n" + b);
+                    if (ln != null) DebugLog.i("My mesh: ListNodes " + (ln.toString().length() > 400 ? ln.toString().substring(0, 400) + "…" : ln));
+                    last = MeshNodeList.build(topo, ln, nb, App.prefs(a));
+                    for (MeshNodeList.Entry e : last.online) if (e.ip.length() > 0) App.seen(e.ip, e.name);
+                    for (MeshNodeList.Entry e : last.offline) if (e.ip.length() > 0) {
+                        App.seen(e.ip, e.name);
+                        if (!App.reach.containsKey(e.ip)) App.reach.put(e.ip, false);
+                    }
+                    ui.post(new Runnable() {
+                        @Override
+                        public void run() {
+                            showList();
+                        }
+                    });
                 } catch (Exception e) {
                     set(nodes, "Node list: " + e.getMessage());
                 }

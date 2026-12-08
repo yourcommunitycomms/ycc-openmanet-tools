@@ -46,7 +46,14 @@ public final class Updater {
                 DebugLog.i("Update: version.txt is not readable");
                 return null;
             }
-            return new String[]{lines[0].trim(), lines[1].trim()};
+            String apk = lines[1].trim();
+            // Line 2 must be the APK's file name (or a full URL to it). Anything else (a version name was published
+            // there once, giving a 404) falls back to the usual name in the same folder.
+            if (!apk.toLowerCase(java.util.Locale.US).endsWith(".apk")) {
+                DebugLog.i("Update: version.txt line 2 \"" + apk + "\" is not an APK name; using YCC-USBEth.apk");
+                apk = "YCC-USBEth.apk";
+            }
+            return new String[]{lines[0].trim(), apk};
         } catch (Exception e) {
             DebugLog.i("Update: could not reach " + base + " (" + e.getMessage() + ")");
             return null;
@@ -80,7 +87,7 @@ public final class Updater {
             @Override
             public void run() {
                 try {
-                    String url = folder(base) + apk;
+                    String url = apk.startsWith("http://") || apk.startsWith("https://") ? apk : folder(base) + apk;
                     DebugLog.i("Update: downloading " + url);
                     java.io.File dir = android.os.Build.VERSION.SDK_INT >= 24 ? UpdateProvider.dir(app) : app.getExternalFilesDir("update");
                     if (dir == null) dir = UpdateProvider.dir(app);

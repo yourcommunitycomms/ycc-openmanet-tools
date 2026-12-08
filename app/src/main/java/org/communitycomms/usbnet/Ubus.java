@@ -71,7 +71,12 @@ public final class Ubus {
         String s = r == null ? "" : r.optString("ubus_rpc_session", "");
         if (s.length() == 0) throw new UbusException(-401, "Login refused");
         sid = s;
+        lastUser = user;
+        lastPass = pass;
     }
+
+    // Memory only: lets call() log in again by itself when the node's session times out (rpcd: 5 idle minutes).
+    private String lastUser, lastPass;
 
     public void logout() {
         if (sid == null) return;
@@ -80,11 +85,20 @@ public final class Ubus {
         } catch (IOException ignored) {
         }
         sid = null;
+        lastPass = null;
     }
 
     public JSONObject call(String object, String method, JSONObject args) throws IOException {
         if (sid == null) throw new UbusException(6, "Not logged in");
-        return raw(sid, object, method, args == null ? new JSONObject() : args);
+        try {
+            return raw(sid, object, method, args == null ? new JSONObject() : args);
+        } catch (UbusException e) {
+            if (!e.denied() || lastPass == null || "session".equals(object)) throw e;
+            // An expired session also answers "permission denied": log in again quietly once and retry. If the
+            // password itself is now refused, that refusal is what the caller sees.
+            login(lastUser, lastPass);
+            return raw(sid, object, method, args == null ? new JSONObject() : args);
+        }
     }
 
     private JSONObject raw(String session, String object, String method, JSONObject args) throws IOException {

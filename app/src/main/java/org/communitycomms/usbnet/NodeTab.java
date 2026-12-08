@@ -51,9 +51,9 @@ final class NodeTab {
         LinearLayout usbBox = new LinearLayout(a);
         usbBox.setOrientation(LinearLayout.VERTICAL);
         usbBox.addView(head("USB connection (HT-HD01 V2 on this phone)"));
-        usbBox.addView(text("1. Turn on \"Fix Heltec's button scripts\" for the node (Heltec HT-HD01 V2 section above; log in first).\n"
+        usbBox.addView(text("1. Turn on \"Fix Heltec's button scripts\" for the node (above in this section; log in first).\n"
                 + "2. Plug the node's USB-C into the phone: the phone powers it. Wait for it to finish booting (a few minutes).\n"
-                + "3. Turn on USB Ethernet mode: its switch in that section, or press the node's button for 1-2 seconds "
+                + "3. Turn on USB Ethernet mode: its switch above, or press the node's button for 1-2 seconds "
                 + "(a short press only: longer holds do other things).\n"
                 + "4. Tap Connect.", 13));
         usbStatus = text("", 14);
@@ -136,19 +136,22 @@ final class NodeTab {
                 openPage("/cgi-bin/luci/");
             }
         });
-        om.addView(head("DHCP"));
+        LinearLayout net = section(box, "OpenMANET networking", "omnet", true);
+        net.addView(head("DHCP"));
         dhcpState = text("Log in to read them.", 14);
-        om.addView(dhcpState);
+        net.addView(dhcpState);
         LinearLayout dr = new LinearLayout(a);
-        noNet = btn(dr, "This mesh has no internet");
+        noNet = btn(dr, DhcpGw.LABEL);
         undo = btn(dr, "Undo");
-        om.addView(dr);
+        net.addView(dr);
         noNet.setEnabled(false);
         undo.setEnabled(false);
-        om.addView(small("\"This mesh has no internet\" stops this node handing out a gateway and DNS server with its "
-                + "addresses (DHCP options 3 and 6 sent empty). Every device that gets an address from this node is affected "
-                + "(phones and laptops on its WiFi, Ethernet or USB) once it renews its address. Undo puts back exactly what "
-                + "was there before."));
+        alsoDns = new android.widget.CheckBox(a);
+        alsoDns.setText("Also don't give out DNS (option 6), if phones still try to use the node for names");
+        alsoDns.setTextSize(13);
+        net.addView(alsoDns);
+        net.addView(small(DhcpGw.HELP + " Every device that gets an address from this node is affected (its WiFi, Ethernet or USB). "
+                + "Undo puts back exactly what was there before."));
         noNet.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -161,9 +164,59 @@ final class NodeTab {
                 undoDhcp();
             }
         });
+        // Use a custom gateway: give out another address than the node's (.1) as router (and DNS)
+        TextView cgh = text(DhcpGw.CUSTOM_LABEL, 15);
+        cgh.setTypeface(null, android.graphics.Typeface.BOLD);
+        cgh.setPadding(0, (int) (10 * dp), 0, 0);
+        net.addView(cgh);
+        LinearLayout cr = new LinearLayout(a);
+        cr.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        customIp = new android.widget.EditText(a);
+        customIp.setSingleLine(true);
+        customIp.setInputType(android.text.InputType.TYPE_CLASS_PHONE); // digits and dots on every keyboard
+        customIp.setHint("10.41.0.1");
+        customIp.setText("10.41.0.1");
+        cr.addView(customIp, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
+        Button cTest = btn(cr, "Test");
+        customApply = btn(cr, "Apply");
+        customApply.setEnabled(false);
+        net.addView(cr);
+        customDns = new android.widget.CheckBox(a);
+        customDns.setText("Give it out as DNS too (option 6)");
+        customDns.setTextSize(13);
+        customDns.setChecked(true);
+        net.addView(customDns);
+        customState = small("Log in to use it.");
+        net.addView(customState);
+        customBack = new Button(a);
+        customBack.setAllCaps(false);
+        customBack.setText("Back to default (the node itself)");
+        net.addView(customBack);
+        customBack.setEnabled(false);
+        net.addView(small("For a gateway that is not at the usual .1 (e.g. moved to 10.41.0.22): this node's DHCP tells devices to use "
+                + "that address as their router. It replaces \"" + DhcpGw.LABEL + "\" (one or the other). If the node itself has a "
+                + "gateway / DNS set, they move too. What was there is saved for Undo. Test checks the address answers first."));
+        cTest.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                testCustom();
+            }
+        });
+        customApply.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                applyCustomClicked();
+            }
+        });
+        customBack.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                customBackClicked();
+            }
+        });
 
-        addHd01(box);
-        box.addView(usbBox);
+        addDns(net);
+        addHd01(box).addView(usbBox); // USB connection lives in the Heltec section
         view = new ScrollView(a);
         view.addView(box);
         refresh();
@@ -243,7 +296,7 @@ final class NodeTab {
     }
 
     private void openPage(String path) {
-        String h = App.nodeHost != null ? App.nodeHost : found != null ? found : "";
+        String h = App.ubus != null && App.nodeHost != null ? App.nodeHost : target(); // the connected node, else the picked / found one
         if (h.length() == 0) {
             for (TextView t : connText) t.setText("No node yet: connect first.");
             return;
@@ -265,7 +318,7 @@ final class NodeTab {
             "USB Ethernet mode (USB-C port instead of the Ethernet socket)", "", "Clear a stale openmanetd lock at start-up",
             "Fix Heltec's button scripts (errors, log flood, button and USB pins)"};
 
-    private void addHd01(LinearLayout box) {
+    private LinearLayout addHd01(LinearLayout box) {
         LinearLayout s = section(box, "Heltec HT-HD01 V2", "hd01", false);
         hdState = text("Log in to read it.", 14);
         s.addView(hdState);
@@ -297,6 +350,7 @@ final class NodeTab {
         hdSw[3] = sw(s, 3, "mDNS (NAME.local) off (not recommended)",
                 "NOT RECOMMENDED. On: avahi is stopped; the node can no longer be found as NAME.local (this app's search uses it last).");
         for (android.widget.Switch x : hdSw) if (x != null) x.setEnabled(false);
+        return s;
     }
 
     private android.widget.Switch sw(LinearLayout box, final int k, String title, String help) {
@@ -403,27 +457,105 @@ final class NodeTab {
     private volatile boolean scanning;
     private long lastScan;
 
-    /** A status row: "Disconnected - no OpenMANET network detected" / "found X via WiFi [Connect]" / "Connected to X [Disconnect]". */
+    private final List<android.widget.Spinner> connPick = new ArrayList<android.widget.Spinner>();
+    private final List<TextView> connLink = new ArrayList<TextView>();
+    private String lastLink = "";
+
+    /** The top line: which WiFi / USB link this phone is on, its address and gateway (for screenshots). */
+    void showLink() {
+        StringBuilder b = new StringBuilder();
+        for (String[] l : NodeNet.links(a)) {
+            String addr = (l[2].length() > 0 ? l[2] : "no address") + (l[3].length() > 0 ? ", gw " + l[3] : "");
+            if (l[0].equals("wifi")) {
+                String ss = NodeNet.wifiSsid(a);
+                b.append(b.length() > 0 ? "\n" : "").append("My WiFi: ").append(ss != null ? ss : AttachedNode.hasLocation(a)
+                        ? "(name hidden: turn on Location)" : "(name hidden by Android: tap to allow)").append(" (").append(addr).append(')');
+            } else if (l[0].equals("eth"))
+                b.append(b.length() > 0 ? "\n" : "").append("My link: USB Ethernet ").append(l[1]).append(" (").append(addr).append(')');
+            else if (l[0].equals("vpn") && Engine.get().vpnOn)
+                b.append(b.length() > 0 ? "\n" : "").append("My link: VPN over USB (HT-HD01)");
+        }
+        if (b.length() == 0) b.append("My link: no WiFi or USB network (mobile data only, or nothing)");
+        String s = b.toString();
+        if (s.equals(lastLink)) return;
+        lastLink = s;
+        for (TextView t : connLink) t.setText(s);
+    }
+    private final List<String> pickHosts = new ArrayList<String>();
+    private boolean filling;
+
+    /**
+     * The connection rows. Line 1: status (white; amber while looking or connecting, red on an error) and a ⟳ that looks
+     * again. Line 2: the node picker ("Auto: best guess" first, then every node seen) and Connect / Disconnect.
+     * A picked node is remembered for this WiFi / USB link and is never switched away from automatically.
+     */
     View connRow() {
-        LinearLayout r = new LinearLayout(a);
-        r.setGravity(android.view.Gravity.CENTER_VERTICAL);
-        r.setPadding(0, (int) (6 * dp), 0, (int) (6 * dp));
+        LinearLayout box = new LinearLayout(a);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(0, (int) (6 * dp), 0, (int) (6 * dp));
+        final TextView link = new TextView(a);
+        link.setTextSize(13);
+        link.setTextColor(0xffb8d8c4);
+        link.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                if (Build.VERSION.SDK_INT >= 23 && !AttachedNode.hasLocation(a))
+                    a.requestPermissions(new String[]{android.Manifest.permission.ACCESS_FINE_LOCATION}, MainActivity.REQ_LOCATION);
+            }
+        });
+        box.addView(link);
+        connLink.add(link);
+        LinearLayout l1 = new LinearLayout(a);
+        l1.setGravity(android.view.Gravity.CENTER_VERTICAL);
         TextView t = new TextView(a);
         t.setTextSize(15);
-        r.addView(t, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
+        t.setTextColor(0xffffffff);
+        l1.addView(t, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
+        TextView ref = new TextView(a);
+        ref.setText("⟳");
+        ref.setTextSize(24);
+        ref.setTextColor(0xffffffff);
+        ref.setPadding((int) (12 * dp), 0, (int) (6 * dp), 0);
+        ref.setContentDescription("Look again");
+        l1.addView(ref);
+        box.addView(l1);
+        LinearLayout r = new LinearLayout(a);
+        r.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        final android.widget.Spinner sp = new android.widget.Spinner(a);
+        r.addView(sp, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
         Button b = new Button(a);
         b.setAllCaps(false);
         r.addView(b);
+        box.addView(r);
         connText.add(t);
         connBtn.add(b);
+        connPick.add(sp);
+        sp.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener() {
+            @Override
+            public void onItemSelected(android.widget.AdapterView<?> parent, View v, int pos, long id) {
+                if (!filling) picked(pos);
+            }
+
+            @Override
+            public void onNothingSelected(android.widget.AdapterView<?> parent) {
+            }
+        });
         b.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
                 if (App.ubus != null) disconnect();
                 else if (busyText != null) return;
-                else if (p.getString(App.P_PASS, "").length() > 0 && (found != null || p.getString(App.P_HOST, "").length() > 0))
-                    connect(found != null ? found : p.getString(App.P_HOST, ""), p.getString(App.P_USER, "root"), p.getString(App.P_PASS, ""));
-                else loginDialog();
+                else {
+                    String h = target();
+                    if (App.sharedLogin(a) != null && h.length() > 0) connect(h, App.sharedLogin(a)[0], App.sharedLogin(a)[1]);
+                    else loginDialog();
+                }
+            }
+        });
+        ref.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                lookAgain();
             }
         });
         b.setOnLongClickListener(new View.OnLongClickListener() {
@@ -436,11 +568,263 @@ final class NodeTab {
         t.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                if (App.ubus == null && busyText == null) rescan();
+                lookAgain();
             }
         });
         showConn();
-        return r;
+        return box;
+    }
+
+    /** ⟳ / tapping the status: look for nodes again; while connected, also check which node's WiFi this is. */
+    private void lookAgain() {
+        if (busyText != null) return;
+        lastProbe = 0;
+        probeSeen();
+        if (App.ubus == null) {
+            lastErr = null;
+            rescan();
+            wantList = true; // the node list is read when you ask (⟳ / tap), not by itself: after this scan
+        } else if (App.nodeUser != null && App.nodePass != null) connect(App.nodeHost, App.nodeUser, App.nodePass);
+    }
+
+    /** The remembered pick for the link the phone is on now ("" = auto). */
+    private String pickKey() {
+        String ssid = NodeNet.wifiNodeName(a);
+        String v = App.ubus != null ? App.nodeVia : foundVia;
+        if (v != null && (v.startsWith("USB") || v.startsWith("VPN"))) return "pick_usb";
+        if (ssid != null) return "pick_wifi_" + ssid;
+        String srv = NodeNet.wifiDhcpServer(a);
+        return "pick_wifi_srv_" + (srv != null ? srv : "");
+    }
+
+    private String pickedHost() {
+        return p.getString(pickKey(), "");
+    }
+
+    /** The node Connect goes to: the picked one, else the best guess, else the last address used. */
+    private String target() {
+        String h = pickedHost();
+        if (h.length() > 0) return h;
+        if (found != null) return found;
+        return p.getString(App.P_HOST, "");
+    }
+
+    private void picked(int pos) {
+        String h = pos <= 0 || pos > pickHosts.size() ? "" : pickHosts.get(pos - 1);
+        if (h.equals(pickedHost())) return;
+        p.edit().putString(pickKey(), h).apply();
+        DebugLog.i("Node: picked " + (h.length() == 0 ? "Auto (best guess)" : h) + " for " + pickKey());
+        if (busyText != null) return;
+        String to = h.length() > 0 ? h : (found != null ? found : null);
+        if (App.ubus != null && App.nodeUser != null && App.nodePass != null) {
+            if (h.length() > 0 && h.equals(App.nodeHost)) {
+                App.nodeOn = null; // now a manual choice
+                showConn();
+                return;
+            }
+            // check the picked node first: if it does not answer, stay on the node that works
+            final String dest = to != null ? to : App.nodeHost;
+            busyText = "Checking " + nameOf(dest) + "…";
+            pickErr = null;
+            showConn();
+            new Thread(new Runnable() {
+                @Override
+                public void run() {
+                    final boolean ok = NodeNet.answers(a, dest) > 0;
+                    App.reach.put(dest, ok);
+                    ui.post(new Runnable() {
+                        @Override
+                        public void run() {
+                            busyText = null;
+                            if (!ok || App.ubus == null) {
+                                if (!ok) pickErr = "Couldn't reach " + nameOf(dest) + ": no answer. It may be off or out of range. Still connected to "
+                                        + nameOf(App.nodeHost) + ".";
+                                DebugLog.i("Node: picked " + dest + " does not answer; staying on " + App.nodeHost);
+                                showConn();
+                                return;
+                            }
+                            final Ubus old = App.ubus;
+                            new Thread(new Runnable() {
+                                @Override
+                                public void run() {
+                                    try {
+                                        old.logout();
+                                    } catch (Exception ignored) {
+                                    }
+                                }
+                            }).start();
+                            connect(dest, App.nodeUser, App.nodePass);
+                        }
+                    });
+                }
+            }, "omt-pick").start();
+        } else {
+            pickErr = null;
+            showConn();
+        }
+    }
+
+    private volatile String pickErr;
+
+    private volatile long lastProbe, lastQuiet;
+    private volatile boolean wantList;
+
+    /**
+     * Disconnected but a node was found and a password is saved: read the mesh's node list (names and addresses) from
+     * openmanetd for the picker, without connecting. Only on ⟳ / tapping the status.
+     */
+    private void quietNodeList() {
+        final String h = found;
+        final String[] login = App.sharedLogin(a) != null ? App.sharedLogin(a) : App.savedLogin(a);
+        if (App.ubus != null || h == null || login == null || System.currentTimeMillis() - lastQuiet < 3000) return;
+        lastQuiet = System.currentTimeMillis();
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    OmApi api = new OmApi(h, 6000);
+                    api.login(login[0], login[1]);
+                    org.json.JSONArray ln = api.call(OmApi.NODES + "ListNodes", new JSONObject()).optJSONArray("nodes");
+                    int n = 0;
+                    for (int i = 0; ln != null && i < ln.length(); i++) {
+                        JSONObject o = ln.optJSONObject(i);
+                        if (o == null || o.optString("ipaddr", "").length() == 0) continue;
+                        App.seen(o.optString("ipaddr"), MeshNodeList.clean(o.optString("hostname", "")));
+                        n++;
+                    }
+                    try {
+                        JSONObject topo = api.call(OmApi.TOPOLOGY + "GetMeshTopology", new JSONObject()).optJSONObject("topology");
+                        org.json.JSONArray tn = topo == null ? null : topo.optJSONArray("nodes");
+                        for (int i = 0; tn != null && i < tn.length(); i++)
+                            if (tn.optJSONObject(i) != null && tn.optJSONObject(i).optBoolean("isSelf")) App.seen(h, MeshNodeList.clean(tn.optJSONObject(i).optString("hostname", "")));
+                    } catch (Exception ignored) {
+                    }
+                    DebugLog.i("Node picker: read " + n + " node(s) from " + h + " without connecting");
+                    lastProbe = 0; // check the new ones once
+                    ui.post(new Runnable() {
+                        @Override
+                        public void run() {
+                            showConn();
+                        }
+                    });
+                } catch (Exception e) {
+                    DebugLog.i("Node picker: node list from " + h + ": " + e.getMessage());
+                }
+            }
+        }, "omt-quietlist").start();
+    }
+
+    /** Every 20 s at most: which seen nodes answer (any of ports 80, 22, 443, 8080), in the background. */
+    private void probeSeen() {
+        if (System.currentTimeMillis() - lastProbe < 3000) return;
+        lastProbe = System.currentTimeMillis();
+        final List<String> hosts;
+        synchronized (App.seenNodes) {
+            hosts = new ArrayList<String>(App.seenNodes.keySet());
+        }
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                final java.util.concurrent.CountDownLatch done = new java.util.concurrent.CountDownLatch(hosts.size());
+                final boolean[] changed = {false};
+                for (final String h : hosts)
+                    new Thread(new Runnable() {
+                        @Override
+                        public void run() {
+                            try {
+                                boolean ok = NodeNet.answers(a, h) > 0;
+                                Boolean was = App.reach.put(h, ok);
+                                if (was == null || was != ok) {
+                                    changed[0] = true;
+                                    DebugLog.i("Node picker: " + h + (ok ? " answers" : " no answer"));
+                                }
+                            } finally {
+                                done.countDown();
+                            }
+                        }
+                    }, "omt-probe").start();
+                try {
+                    done.await(10, java.util.concurrent.TimeUnit.SECONDS);
+                } catch (InterruptedException ignored) {
+                }
+                if (changed[0]) ui.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        showConn();
+                    }
+                });
+            }
+        }, "omt-probes").start();
+    }
+
+    private String nameOf(String h) {
+        if (h == null) return "";
+        synchronized (App.seenNodes) {
+            String n = App.seenNodes.get(h);
+            return n != null && n.length() > 0 ? n + " (" + h + ")" : h;
+        }
+    }
+
+    /** Fills the node pickers: "Auto: best guess", then the nodes seen (connected, found, checked, last used). */
+    private void fillPickers() {
+        App.loadSeen(a);
+        if (App.ubus != null) App.seen(App.nodeHost, App.nodeName);
+        for (String[] c : NodeNet.lastCands) if (NodeNet.privateV4(c[0]) && (c[0].equals(found) || c[0].equals(App.nodeHost))) App.seen(c[0], null);
+        if (found != null) App.seen(found, null);
+        String last = p.getString(App.P_HOST, "");
+        if (last.length() > 0) App.seen(last, null);
+        String pick = pickedHost();
+        if (pick.length() > 0) App.seen(pick, null);
+        List<String> labels = new ArrayList<String>();
+        pickHosts.clear();
+        String guess = App.ubus != null && pick.length() == 0 ? (App.nodeName != null ? App.nodeName : App.nodeHost) : found;
+        labels.add("Auto" + (guess != null ? ": " + guess : " (best guess)"));
+        List<String[]> rows = new ArrayList<String[]>();
+        synchronized (App.seenNodes) {
+            for (java.util.Map.Entry<String, String> e : App.seenNodes.entrySet()) rows.add(new String[]{e.getKey(), e.getValue()});
+        }
+        for (int pass = 0; pass < 3; pass++) // answering first, then not checked yet, then no answer
+            for (String[] e : rows) {
+                boolean live = App.ubus != null && e[0].equals(App.nodeHost);
+                Boolean ok = live ? Boolean.TRUE : App.reach.get(e[0]);
+                if ((ok == Boolean.TRUE ? 0 : ok == null ? 1 : 2) != pass) continue;
+                pickHosts.add(e[0]);
+                String how = live ? via(App.nodeVia) : e[0].equals(found) ? via(foundVia) : " via the mesh";
+                if (ok == Boolean.FALSE) how = ": no answer (off or out of range)";
+                labels.add((e[1].length() > 0 ? e[1] + " (" + e[0] + ")" : e[0]) + how);
+            }
+        if (lastProbe == 0) probeSeen(); // once at start; after that only ⟳ (keeps mesh traffic down)
+        App.saveSeen(a);
+        int sel = pick.length() == 0 ? 0 : pickHosts.indexOf(pick) + 1;
+        filling = true;
+        for (android.widget.Spinner sp : connPick) {
+            android.widget.ArrayAdapter<String> ad = new android.widget.ArrayAdapter<String>(a, android.R.layout.simple_spinner_item, labels);
+            ad.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+            sp.setAdapter(ad);
+            sp.setSelection(Math.max(0, sel), false);
+            sp.setEnabled(busyText == null);
+        }
+        ui.post(new Runnable() {
+            @Override
+            public void run() {
+                filling = false;
+            }
+        });
+    }
+
+    /** Fills the DHCP and Heltec sections from the existing login (no new login), e.g. after the screen was rebuilt. */
+    void readIfConnected() {
+        final Ubus x = App.ubus;
+        if (x == null) return;
+        nodeInfo.setVisibility(View.VISIBLE);
+        if (nodeInfo.getText().length() == 0) nodeInfo.setText("Logged in to " + App.nodeHost + (App.nodeName != null ? "\nName: " + App.nodeName : ""));
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                readDhcp();
+                readHd();
+            }
+        }, "omt-reread").start();
     }
 
     /** Runs on the UI thread after every successful connect (My mesh reads the mesh). */
@@ -450,8 +834,14 @@ final class NodeTab {
 
     private void showConn() {
         String s, b;
-        if (App.ubus != null) {
+        if (App.ubus != null && busyText == null) {
             s = "Connected to " + (App.nodeName != null ? App.nodeName + " (" + App.nodeHost + ")" : App.nodeHost) + via(App.nodeVia);
+            if (App.nodeVia != null && App.nodeVia.toLowerCase(Locale.US).contains("wifi")) {
+                if (App.nodeOn == null) {
+                    if (h0(App.nodeHost).equals(pickedHost())) s += " (picked by you)";
+                } else if (App.nodeOn.length() == 0) s += ", the node whose WiFi you're on";
+                else s += " (" + App.nodeOn + ")";
+            }
             b = "Disconnect";
         } else if (busyText != null) {
             s = busyText;
@@ -463,12 +853,28 @@ final class NodeTab {
             s = scanning ? "Disconnected: looking for an OpenMANET network…" : "Disconnected: no OpenMANET network detected (tap to look again)";
             b = "Connect";
         }
-        if (App.ubus == null && busyText == null && lastErr != null) s += "\n" + lastErr;
-        for (TextView t : connText) t.setText(s);
+        boolean err = App.ubus == null && busyText == null && lastErr != null;
+        if (err) s += "\n" + lastErr;
+        if (App.ubus != null && busyText == null && pickErr != null) {
+            s += "\n" + pickErr;
+            err = true;
+        }
+        int col = err ? 0xffff5252 : (busyText != null || (scanning && App.ubus == null)) ? 0xffffc107 : 0xffffffff;
+        for (TextView t : connText) {
+            t.setText(s);
+            t.setTextColor(col);
+        }
+        fillPickers();
+        lastLink = "";
+        showLink();
         for (Button x : connBtn) {
             x.setText(b);
             x.setEnabled(busyText == null);
         }
+    }
+
+    private static String h0(String s) {
+        return s == null ? "" : s;
     }
 
     private static String via(String v) {
@@ -480,6 +886,7 @@ final class NodeTab {
 
     /** Called every few seconds while the app is open: looks for the node again every 15 s while disconnected. */
     void tick() {
+        showLink();
         if (App.ubus == null && !scanning && busyText == null && System.currentTimeMillis() - lastScan > 15000) rescan();
     }
 
@@ -500,6 +907,10 @@ final class NodeTab {
                         found = f == null ? null : f[0];
                         foundVia = f == null ? null : f[1];
                         showConn();
+                        if (wantList) {
+                            wantList = false;
+                            quietNodeList();
+                        }
                     }
                 });
             }
@@ -513,7 +924,7 @@ final class NodeTab {
         int pd = (int) (20 * dp);
         b.setPadding(pd, pd / 2, pd, 0);
         String saved = p.getString(App.P_PASS, "");
-        final EditText host = edit("node address", found != null ? found : p.getString(App.P_HOST, ""), InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+        final EditText host = edit("node address", target(), InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
         final EditText user = edit("user", p.getString(App.P_USER, "root"), InputType.TYPE_CLASS_TEXT);
         final EditText pass = edit("password", saved, InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
         final CheckBox rem = check("Remember the password on this phone", saved.length() > 0);
@@ -550,7 +961,8 @@ final class NodeTab {
     }
 
     private void connect(final String h, final String u, final String pw) {
-        busyText = "Connecting to " + h + "…";
+        busyText = "Connecting to " + nameOf(h) + "…";
+        pickErr = null;
         showConn();
         new Thread(new Runnable() {
             @Override
@@ -560,17 +972,70 @@ final class NodeTab {
                     @Override
                     public void run() {
                         busyText = null;
-                        lastErr = App.ubus != null ? null : out.split("\n")[0] + " Hold Connect to change the address or password.";
+                        if (App.ubus == null && out.startsWith("No answer")) {
+                            App.reach.put(h, false);
+                            String why = out.indexOf('(') > 0 && out.lastIndexOf(')') > out.indexOf('(') ? out.substring(out.indexOf('(') + 1, out.lastIndexOf(')')) : out;
+                            if (why.startsWith("No answer (") && why.endsWith(")")) why = why.substring(11, why.length() - 1);
+                            lastErr = "Couldn't reach " + nameOf(h) + ": no answer (" + why
+                                    + "). It may be off or out of range: pick another node or Auto.";
+                        } else lastErr = App.ubus != null ? null : out.split("\n")[0] + " Hold Connect to change the address or password.";
+                        if (App.ubus != null) App.reach.put(App.nodeHost, true);
                         nodeInfo.setVisibility(App.ubus != null ? View.VISIBLE : View.GONE);
                         nodeInfo.setText(out);
                         showConn();
                         if (App.ubus != null) for (Runnable r : onConnect) r.run();
+                        else if (out.startsWith("Login refused")) loginRefused(out, h);
+                        if (App.ubus != null && App.nodeOn != null && App.nodeOn.startsWith("couldn't tell")) askLocation();
                     }
                 });
                 readDhcp();
                 readHd();
             }
         }, "omt-login").start();
+    }
+
+    /** Once: offer location permission, which lets Android show the WiFi name (localnet<node>) and BSSID. */
+    private void askLocation() {
+        if (Build.VERSION.SDK_INT < 23 || AttachedNode.hasLocation(a)) return;
+        final android.content.SharedPreferences p = App.prefs(a);
+        if (p.getBoolean("askedLocation", false)) return;
+        p.edit().putBoolean("askedLocation", true).apply();
+        new AlertDialog.Builder(a).setTitle("Which node's WiFi are you on?")
+                .setMessage("The app couldn't tell which node's WiFi this phone is on: on a mesh, the address and gateway can come from another node.\n\n"
+                        + "Android shows the WiFi name (localnet<node>) to apps only with location permission. Allow it to know which node's WiFi you're on? "
+                        + "The app does not use your location for anything else.")
+                .setPositiveButton("Allow", new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface d, int w) {
+                        a.requestPermissions(new String[]{android.Manifest.permission.ACCESS_FINE_LOCATION}, MainActivity.REQ_LOCATION);
+                    }
+                }).setNegativeButton("Not now", null).show();
+    }
+
+    /** After location permission: log in again so the check can use the WiFi name. */
+    void locationGranted() {
+        lastLink = "";
+        showLink();
+        if (App.ubus != null && App.nodeHost != null && App.nodeUser != null) connect(App.nodeHost, App.nodeUser, App.nodePass);
+    }
+
+    /** A refused login: why, then the saved password again, type one, or cancel. */
+    private void loginRefused(String why, final String h) {
+        final String[] saved = App.savedLogin(a);
+        AlertDialog.Builder b = new AlertDialog.Builder(a).setTitle("Login failed").setMessage(why)
+                .setNeutralButton("Enter password", new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface d, int w) {
+                        loginDialog();
+                    }
+                }).setNegativeButton("Cancel", null);
+        if (saved != null) b.setPositiveButton("Try again with saved password", new DialogInterface.OnClickListener() {
+            @Override
+            public void onClick(DialogInterface d, int w) {
+                connect(h, saved[0], saved[1]);
+            }
+        });
+        b.show();
     }
 
     private void disconnect() {
@@ -618,8 +1083,33 @@ final class NodeTab {
         App.nodeHost = h;
         App.nodeUser = u;
         App.nodePass = pw;
+        App.setSharedLogin(u, pw); // kept for the app session: Disconnect + Connect, Change the mesh, all runs
         DebugLog.i("Node: logged in to " + h + " via " + NodeNet.lastRoute);
         StringBuilder s = new StringBuilder("Logged in to " + h + " (" + NodeNet.lastRoute + ")");
+        App.nodeOn = null;
+        try {
+            App.nodeName = x.call("system", "board", null).optString("hostname", null);
+        } catch (Exception ignored) {
+        }
+        boolean manual = h.equals(pickedHost());
+        if (manual) DebugLog.i("Node: " + h + " was picked by hand: no automatic switch");
+        if (!manual && App.nodeVia != null && App.nodeVia.toLowerCase(Locale.US).contains("wifi")) {
+            // the DHCP server / gateway can be another node (every node's DHCP answers across the mesh): check
+            AttachedNode.Result r = AttachedNode.find(a, x, h, App.nodeName, u, pw);
+            if (r.ubus != null) {
+                String was = App.nodeName != null ? App.nodeName + " (" + h + ")" : h;
+                x.logout();
+                x = r.ubus;
+                App.ubus = x;
+                App.nodeHost = r.host;
+                App.nodeVia = r.name + "'s WiFi";
+                App.nodeOn = "";
+                DebugLog.i("Node: switched from " + was + " to " + r.host + " (" + r.name + "), the node whose WiFi this phone is on");
+                s = new StringBuilder("Logged in to " + r.host + ": switched from " + was + ", because this phone is on " + r.name + "'s WiFi");
+            } else {
+                App.nodeOn = r.known && r.note == null ? "" : r.note;
+            }
+        }
         try {
             JSONObject b = x.call("system", "board", null);
             JSONObject rel = b.optJSONObject("release");
@@ -645,52 +1135,253 @@ final class NodeTab {
 
     // ---------------------------------------------------------------- DHCP: no internet
 
-    private String dhcpSec;
-    private JSONArray curOpts;
-    private boolean ignore;
+    private android.widget.CheckBox alsoDns;
+    private volatile DhcpGw.State dhcp;
+
+    // ---------------------------------------------------------------- upstream DNS servers
+
+    private TextView dnsState, dnsTestOut;
+    private final EditText[] dnsBox = new EditText[3];
+    private EditText dnsTestName;
+    private Button dnsApply, dnsBack, dnsTest;
+    private volatile String dnsReadFor;
+
+    private void addDns(LinearLayout parent) {
+        LinearLayout s = section(parent, "DNS servers (upstream)", "omdns", false);
+        dnsState = text("Log in to read them.", 14);
+        s.addView(dnsState);
+        String[] hint = {"Primary (e.g. your home router)", "Secondary", "Tertiary"};
+        for (int i = 0; i < 3; i++) {
+            dnsBox[i] = edit(hint[i], "", InputType.TYPE_CLASS_PHONE);
+            s.addView(dnsBox[i]);
+        }
+
+        LinearLayout r = new LinearLayout(a);
+        dnsApply = btn(r, "Apply");
+        dnsBack = btn(r, "Back to what it was");
+        s.addView(r);
+        s.addView(small("Where this node sends names it doesn't know. Normally it asks every server from its uplink at once (a typed "
+                + "one like 1.1.1.1 plus the router's), so a public server can answer \"no such name\" for a home name. Apply makes "
+                + "these the only ones, asked in order. Leave all three empty and Apply to go back to automatic. What was "
+                + "there is saved for Back. Most useful on the gateway. Note: OpenWrt answers .lan names itself and doesn't forward "
+                + "them, so a home name like myserver.lan may still say \"no such name\": Test shows it."));
+        LinearLayout tr = new LinearLayout(a);
+        tr.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        dnsTestName = edit("name to look up, e.g. myserver.lan", p.getString("dnsTestName", ""), InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+        tr.addView(dnsTestName, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
+        dnsTest = btn(tr, "Test");
+        s.addView(tr);
+        dnsTestOut = small("Test looks the name up through this node, as a phone on the mesh would.");
+        s.addView(dnsTestOut);
+        dnsApply.setEnabled(false);
+        dnsBack.setEnabled(false);
+        dnsTest.setEnabled(false);
+        dnsApply.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                dnsApplyClicked();
+            }
+        });
+        dnsBack.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                dnsBackClicked();
+            }
+        });
+        dnsTest.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                dnsTestClicked();
+            }
+        });
+    }
+
+    private void readDns() {
+        final Ubus x = App.ubus;
+        final String h = App.nodeHost;
+        DnsUp.State st = null;
+        String err = null;
+        if (x != null) try {
+            st = DnsUp.read(x);
+        } catch (Exception e) {
+            err = e.getMessage();
+        }
+        final DnsUp.State s = st;
+        final String why = err;
+        ui.post(new Runnable() {
+            @Override
+            public void run() {
+                if (dnsState == null) return;
+                boolean on = x != null && s != null;
+                dnsApply.setEnabled(on);
+                dnsTest.setEnabled(x != null);
+                dnsBack.setEnabled(on && p.contains(DnsUp.undoKey(h)));
+                if (x == null) {
+                    dnsState.setText("Log in to read them.");
+                    dnsReadFor = null;
+                    return;
+                }
+                if (s == null) {
+                    dnsState.setText("Could not read them: " + why);
+                    return;
+                }
+                dnsState.setText(s.text());
+                if (!h.equals(dnsReadFor)) { // fill the boxes once per node, not over what is being typed
+                    dnsReadFor = h;
+                    List<String> l = new ArrayList<String>(s.servers);
+                    if (l.isEmpty()) for (String v : s.learned.split(",\\s*")) if (v.length() > 0) l.add(v);
+                    for (int i = 0; i < 3; i++) dnsBox[i].setText(i < l.size() ? l.get(i) : "");
+
+                }
+            }
+        });
+    }
+
+    private void dnsApplyClicked() {
+        final Ubus x = App.ubus;
+        final String h = App.nodeHost;
+        if (x == null) return;
+        final List<String> l = new ArrayList<String>();
+        for (EditText e : dnsBox) {
+            String v = e.getText().toString().trim();
+            if (v.length() == 0) continue;
+            if (!DnsUp.validIp(v)) {
+                dnsState.setText("\"" + v + "\" is not an IP address (names can't be used as DNS servers).");
+                return;
+            }
+            if (!l.contains(v)) l.add(v);
+        }
+        final String fwd = null; // forwarding a local domain: not offered
+        String msg = l.isEmpty() ? "Node " + nameOfNode() + " goes back to the uplink's DNS servers (automatic)."
+                : "Node " + nameOfNode() + " will send names it doesn't know to " + DnsUp.join(l) + ", in that order, and stop using the uplink's."
+                + (fwd != null ? "\n\nNames ending ." + fwd + " that the node doesn't know go to " + l.get(0) + "." : "");
+        new AlertDialog.Builder(a).setTitle("DNS servers")
+                .setMessage(msg + "\n\nIts DNS restarts (a second or two). What is there now is saved for Back.")
+                .setPositiveButton("Apply", new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface di, int w) {
+                        dnsState.setText("Applying…");
+                        new Thread(new Runnable() {
+                            @Override
+                            public void run() {
+                                String res;
+                                try {
+                                    DnsUp.apply(p, x, h, l, fwd);
+                                    res = null;
+                                } catch (Exception e) {
+                                    res = "Not applied: " + e.getMessage();
+                                }
+                                readDns();
+                                if (res != null) {
+                                    final String r = res;
+                                    ui.post(new Runnable() {
+                                        @Override
+                                        public void run() {
+                                            dnsState.setText(r);
+                                        }
+                                    });
+                                }
+                            }
+                        }, "omt-dns").start();
+                    }
+                }).setNegativeButton("Cancel", null).show();
+    }
+
+    private String nameOfNode() {
+        return App.nodeName != null ? App.nodeName + " (" + App.nodeHost + ")" : String.valueOf(App.nodeHost);
+    }
+
+    private void dnsBackClicked() {
+        final Ubus x = App.ubus;
+        final String h = App.nodeHost;
+        if (x == null) return;
+        dnsState.setText("Putting it back…");
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    DnsUp.undo(p, x, h);
+                    dnsReadFor = null;
+                } catch (final Exception e) {
+                    ui.post(new Runnable() {
+                        @Override
+                        public void run() {
+                            dnsState.setText("Not put back: " + e.getMessage());
+                        }
+                    });
+                    return;
+                }
+                readDns();
+            }
+        }, "omt-dns-undo").start();
+    }
+
+    private void dnsTestClicked() {
+        final Ubus x = App.ubus;
+        final String n = dnsTestName.getText().toString().trim();
+        if (x == null || n.length() == 0) return;
+        p.edit().putString("dnsTestName", n).apply();
+        dnsTestOut.setText("Looking up " + n + "…");
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                String r;
+                try {
+                    r = DnsUp.test(x, n);
+                    if (r.contains("NXDOMAIN") && n.toLowerCase(Locale.US).endsWith(".lan"))
+                        r += ". The node answers .lan names itself and never asks the DNS servers above for them.";
+                } catch (Exception e) {
+                    r = "Test failed: " + e.getMessage();
+                }
+                final String out = r;
+                ui.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        dnsTestOut.setText(out);
+                    }
+                });
+            }
+        }, "omt-dns-test").start();
+    }
 
     private void readDhcp() {
+        readDns();
         final Ubus x = App.ubus;
         if (x == null) {
             setDhcp("Log in to read them.", false, false);
             return;
         }
         try {
-            JSONObject all = x.call("uci", "get", new JSONObject().put("config", "dhcp")).optJSONObject("values");
-            dhcpSec = all != null && all.optJSONObject("ahwlan") != null ? "ahwlan" : all != null && all.optJSONObject("lan") != null ? "lan" : null;
-            if (dhcpSec == null) {
+            final DhcpGw.State s = DhcpGw.read(x);
+            dhcp = s;
+            if (s.section == null) {
                 setDhcp("No LAN DHCP section on this node.", false, false);
                 return;
             }
-            JSONObject s = all.optJSONObject(dhcpSec);
-            curOpts = s.optJSONArray("dhcp_option");
-            if (curOpts == null) curOpts = new JSONArray();
-            ignore = "1".equals(s.optString("ignore", "0"));
-            boolean on = noInternetOn(curOpts);
-            String undoKey = "dhcpUndo_" + App.nodeHost;
-            String st = "DHCP (" + dhcpSec + "): " + (ignore ? "this node hands out no addresses (another node, usually the gateway, does: log in to that one)"
-                    : on ? "no gateway or DNS handed out (\"no internet\" is on)" : "hands out a gateway and DNS (normal)")
-                    + "\nOptions now: " + (curOpts.length() == 0 ? "none" : curOpts.toString());
-            setDhcp(st, !ignore, p.contains(undoKey));
+            String st = "DHCP (" + s.section + "): " + (s.ignore ? "this node hands out no addresses (another node, usually the gateway, does: log in to that one)"
+                    : s.text()) + "\nOptions now: " + (s.opts.length() == 0 ? "none" : s.opts.toString());
+            setDhcp(st, !s.ignore, p.contains(DhcpGw.undoKey(App.nodeHost)));
+            final boolean canUndo = p.contains(DhcpGw.undoKey(App.nodeHost));
             ui.post(new Runnable() {
                 @Override
                 public void run() {
-                    noNet.setText(noInternetOn(curOpts) ? "Hand out gateway + DNS again" : "This mesh has no internet");
+                    noNet.setText(s.gwOff() ? "Give out the gateway again" : DhcpGw.LABEL);
+                    alsoDns.setChecked(s.dnsOff());
+                    String cur = s.customGw();
+                    if (!customIp.hasFocus()) customIp.setText(cur != null ? cur
+                            : App.nodeHost != null && App.nodeHost.startsWith("10.41.") ? App.nodeHost : "10.41.0.1");
+                    customApply.setEnabled(!s.ignore);
+                    customBack.setEnabled(cur != null);
+                    customBack.setText(cur != null && canUndo ? "Back to default (Undo: puts back what was there)" : "Back to default (the node itself)");
+                    customState.setText(s.ignore ? "This node hands out no addresses, so there is nothing to change here."
+                            : cur != null ? "Now: devices are told to use " + cur + " as their gateway" + (s.customDns() != null ? ", DNS " + s.customDns() : "") + "."
+                            : s.gwOff() ? "Now: no gateway given out (\"" + DhcpGw.LABEL + "\" is on). Apply replaces it."
+                            : "Now: the node gives out itself as the gateway (normal).");
                 }
             });
         } catch (Exception e) {
             setDhcp("Could not read the DHCP settings: " + e.getMessage(), false, false);
         }
-    }
-
-    private static boolean noInternetOn(JSONArray o) {
-        boolean g = false, d = false;
-        for (int i = 0; o != null && i < o.length(); i++) {
-            String v = o.optString(i).trim();
-            if (v.equals("3") || v.equals("3,")) g = true;
-            if (v.equals("6") || v.equals("6,")) d = true;
-        }
-        return g && d;
     }
 
     private void setDhcp(final String text, final boolean canSet, final boolean canUndo) {
@@ -700,48 +1391,162 @@ final class NodeTab {
                 dhcpState.setText(text);
                 noNet.setEnabled(canSet);
                 undo.setEnabled(canUndo);
+                if (!canSet) {
+                    customApply.setEnabled(false);
+                    customBack.setEnabled(false);
+                    customState.setText(App.ubus == null ? "Log in to use it." : text);
+                }
             }
         });
     }
 
-    private void noInternetClicked() {
-        if (App.ubus == null || dhcpSec == null) return;
-        final boolean turnOn = !noInternetOn(curOpts);
-        new AlertDialog.Builder(a).setTitle(turnOn ? "This mesh has no internet?" : "Hand out a gateway and DNS again?")
-                .setMessage((turnOn ? "Node " + App.nodeHost + " will stop handing out a gateway and DNS server with its addresses."
-                        : "Node " + App.nodeHost + " will hand out its gateway and DNS server again.")
-                        + "\n\nThis affects every device that gets an address from this node (phones, laptops, its WiFi, "
-                        + "Ethernet and USB), once each renews its address. The node's DHCP service restarts. Undo puts back "
-                        + "the settings as they are now.")
-                .setPositiveButton(turnOn ? "Stop gateway + DNS" : "Hand them out", new DialogInterface.OnClickListener() {
+    // ---------------------------------------------------------------- DHCP: custom gateway
+
+    private android.widget.EditText customIp;
+    private Button customApply, customBack;
+    private android.widget.CheckBox customDns;
+    private TextView customState;
+    private volatile String testedIp; // last address Test found answering
+
+    private static boolean meshIp(String ip) {
+        return ip.matches("10\\.41\\.\\d{1,3}\\.\\d{1,3}") && Integer.parseInt(ip.split("\\.")[2]) < 256
+                && Integer.parseInt(ip.split("\\.")[3]) > 0 && Integer.parseInt(ip.split("\\.")[3]) < 255;
+    }
+
+    private void testCustom() {
+        final String ip = customIp.getText().toString().trim();
+        if (!meshIp(ip)) {
+            customState.setText("Type a mesh address, 10.41.x.y (e.g. 10.41.0.22).");
+            return;
+        }
+        customState.setText("Testing " + ip + "…");
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                final int port = NodeNet.answers(a, ip);
+                if (port > 0) testedIp = ip;
+                ui.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        customState.setText(port > 0 ? "✓ " + ip + " answers (port " + port + "). Apply sends it out as the gateway."
+                                : "✗ " + ip + " does not answer (tried web and SSH). Check the address, or that the gateway is on.");
+                    }
+                });
+            }
+        }, "omt-gwtest").start();
+    }
+
+    private void applyCustomClicked() {
+        final DhcpGw.State s = dhcp;
+        final String ip = customIp.getText().toString().trim();
+        if (App.ubus == null || s == null || s.section == null) return;
+        if (!meshIp(ip)) {
+            customState.setText("Type a mesh address, 10.41.x.y (e.g. 10.41.0.22).");
+            return;
+        }
+        final boolean dns = customDns.isChecked();
+        final String h = App.nodeHost;
+        boolean self = ip.equals(h);
+        new AlertDialog.Builder(a).setTitle(DhcpGw.CUSTOM_LABEL + "?")
+                .setMessage("Node " + h + "'s DHCP will tell devices to use " + ip + " as their gateway"
+                        + (dns ? " and DNS server" : "") + (self ? " (that is this node itself)" : "") + "."
+                        + (s.gwOff() ? "\n\n\"" + DhcpGw.LABEL + "\" is on now: this replaces it." : "")
+                        + (ip.equals(testedIp) ? "\n\n✓ " + ip + " answered the test." : "\n\n⚠ " + ip + " has not answered a Test yet. Devices lose internet if nothing is there.")
+                        + "\n\nIf the node itself has a gateway / DNS set, they move to " + ip + " too (its network reloads, the link may blink). "
+                        + "Every device that gets an address from this node picks it up when it renews. The settings as they are now are saved on this phone for Undo.")
+                .setPositiveButton("Apply", new DialogInterface.OnClickListener() {
                     @Override
                     public void onClick(DialogInterface d, int w) {
-                        applyDhcp(turnOn);
+                        customState.setText("Changing…");
+                        final Ubus x = App.ubus;
+                        new Thread(new Runnable() {
+                            @Override
+                            public void run() {
+                                String r;
+                                try {
+                                    r = "✓ " + DhcpGw.applyCustom(p, x, h, ip, dns);
+                                } catch (Exception e) {
+                                    r = "✗ Could not change it: " + e.getMessage();
+                                }
+                                DebugLog.i("Node " + h + ": " + r);
+                                readDhcp();
+                                final String rr = r;
+                                ui.post(new Runnable() {
+                                    @Override
+                                    public void run() {
+                                        customState.setText(rr + "\n" + customState.getText());
+                                    }
+                                });
+                            }
+                        }, "omt-gwcustom").start();
                     }
                 }).setNegativeButton("Cancel", null).show();
     }
 
-    private void applyDhcp(final boolean turnOn) {
+    private void customBackClicked() {
+        final DhcpGw.State s = dhcp;
+        if (App.ubus == null || s == null || s.customGw() == null) return;
+        final String h = App.nodeHost;
+        final boolean canUndo = p.contains(DhcpGw.undoKey(h));
+        new AlertDialog.Builder(a).setTitle("Back to default?")
+                .setMessage(canUndo ? "Put node " + h + "'s DHCP options (and its own gateway / DNS, if they were moved) back to what they were before: "
+                        + p.getString(DhcpGw.undoKey(h), "") + "?"
+                        : "Node " + h + " stops giving out " + s.customGw() + " and gives out itself as the gateway again (normal)?")
+                .setPositiveButton("Back to default", new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface d, int w) {
+                        final Ubus x = App.ubus;
+                        customState.setText("Changing…");
+                        new Thread(new Runnable() {
+                            @Override
+                            public void run() {
+                                try {
+                                    if (canUndo) DhcpGw.undo(p, x, h);
+                                    else {
+                                        java.util.List<String> l = DhcpGw.wanted(s.opts, false, false);
+                                        String dn = s.customDns();
+                                        if (dn != null && dn.equals(s.customGw())) l.remove("6," + dn);
+                                        DhcpGw.write(x, s.section, l);
+                                    }
+                                } catch (Exception e) {
+                                    DebugLog.i("Node " + h + ": back to default failed: " + e.getMessage());
+                                }
+                                readDhcp();
+                            }
+                        }, "omt-gwback").start();
+                    }
+                }).setNegativeButton("Cancel", null).show();
+    }
+
+    private void noInternetClicked() {
+        final DhcpGw.State s = dhcp;
+        if (App.ubus == null || s == null || s.section == null) return;
+        final boolean gwOff = !s.gwOff();
+        final boolean dnsOff = gwOff && alsoDns.isChecked();
+        new AlertDialog.Builder(a).setTitle(gwOff ? DhcpGw.LABEL + "?" : "Give out the gateway again?")
+                .setMessage((gwOff ? "Node " + App.nodeHost + " stops telling devices to use it as their router (DHCP option 3)"
+                        + (dnsOff ? " and stops giving out a DNS server (option 6)" : "") + ". DHCP stays on."
+                        : "Node " + App.nodeHost + " gives out its gateway" + (s.dnsOff() ? " and DNS" : "") + " again (normal).")
+                        + "\n\nThis affects every device that gets an address from this node (phones, laptops, its WiFi, "
+                        + "Ethernet and USB), once each renews its address. The node's DHCP service restarts. The settings as "
+                        + "they are now are saved on this phone for Undo.")
+                .setPositiveButton(gwOff ? "Don't give it out" : "Give it out", new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface d, int w) {
+                        applyDhcp(gwOff, dnsOff);
+                    }
+                }).setNegativeButton("Cancel", null).show();
+    }
+
+    private void applyDhcp(final boolean gwOff, final boolean dnsOff) {
         final Ubus x = App.ubus;
-        final String sec = dhcpSec, h = App.nodeHost;
-        final JSONArray before = curOpts;
+        final String h = App.nodeHost;
         dhcpState.setText("Changing…");
         new Thread(new Runnable() {
             @Override
             public void run() {
                 try {
-                    p.edit().putString("dhcpUndo_" + h, before.toString()).apply();
-                    List<String> keep = new ArrayList<String>();
-                    for (int i = 0; i < before.length(); i++) {
-                        String v = before.optString(i).trim();
-                        if (!v.equals("3") && !v.startsWith("3,") && !v.equals("6") && !v.startsWith("6,")) keep.add(before.optString(i));
-                    }
-                    if (turnOn) {
-                        keep.add("3");
-                        keep.add("6");
-                    }
-                    setOpts(x, sec, keep);
-                    DebugLog.i("Node " + h + ": DHCP options " + before + " -> " + keep + " (undo saved)");
+                    DhcpGw.apply(p, x, h, gwOff, dnsOff);
                 } catch (Exception e) {
                     DebugLog.i("Node " + h + ": DHCP change failed: " + e.getMessage());
                 }
@@ -750,23 +1555,10 @@ final class NodeTab {
         }, "omt-dhcp").start();
     }
 
-    private static void setOpts(Ubus x, String sec, List<String> opts) throws Exception {
-        if (opts.isEmpty())
-            x.call("uci", "delete", new JSONObject().put("config", "dhcp").put("section", sec).put("option", "dhcp_option"));
-        else
-            x.call("uci", "set", new JSONObject().put("config", "dhcp").put("section", sec).put("values", new JSONObject().put("dhcp_option", new JSONArray(opts))));
-        x.call("uci", "commit", new JSONObject().put("config", "dhcp"));
-        try {
-            x.call("luci", "setInitAction", new JSONObject().put("name", "dnsmasq").put("action", "restart"));
-        } catch (Ubus.UbusException e) {
-            if (!e.noAnswer()) throw e;
-        }
-    }
-
     private void undoDhcp() {
         final Ubus x = App.ubus;
-        final String sec = dhcpSec, h = App.nodeHost, saved = p.getString("dhcpUndo_" + App.nodeHost, null);
-        if (x == null || sec == null || saved == null) return;
+        final String h = App.nodeHost, saved = p.getString(DhcpGw.undoKey(App.nodeHost), null);
+        if (x == null || saved == null) return;
         new AlertDialog.Builder(a).setTitle("Undo").setMessage("Put node " + h + "'s DHCP options back to " + saved + "?")
                 .setPositiveButton("Undo", new DialogInterface.OnClickListener() {
                     @Override
@@ -775,12 +1567,7 @@ final class NodeTab {
                             @Override
                             public void run() {
                                 try {
-                                    JSONArray o = new JSONArray(saved);
-                                    List<String> l = new ArrayList<String>();
-                                    for (int i = 0; i < o.length(); i++) l.add(o.optString(i));
-                                    setOpts(x, sec, l);
-                                    p.edit().remove("dhcpUndo_" + h).apply();
-                                    DebugLog.i("Node " + h + ": DHCP options put back to " + saved);
+                                    DhcpGw.undo(p, x, h);
                                 } catch (Exception e) {
                                     DebugLog.i("Node " + h + ": undo failed: " + e.getMessage());
                                 }

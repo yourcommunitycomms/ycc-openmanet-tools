@@ -7,6 +7,10 @@
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <!-- the native Ethernet test looks at Android's networks -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- Which node gave this phone its WiFi address (DHCP server) and the WiFi name: the node the phone is on. No prompt. -->
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+    <!-- optional, asked once with a reason: Android shows the WiFi name (which node the phone is on) only with it -->
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <!-- keeps Android's wired network (the node on USB) up for this app -->
     <uses-permission android:name="android.permission.CHANGE_NETWORK_STATE" />
     <!-- optional, off by default: connect a node already on USB at phone start-up -->
@@ -75,5 +79,9 @@
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
             </intent-filter>
         </receiver>
+        <activity
+            android:name=".MeshCtlActivity"
+            android:exported="false"
+            android:label="Change the mesh" />
     </application>
 </manifest>

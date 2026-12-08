@@ -153,18 +153,7 @@ public final class OmApi {
 
     /** Does anything answer on the node's web port? (No login needed.) */
     public static boolean answers(String host, int timeoutMs) {
-        Socket s = new Socket();
-        try {
-            s.connect(new InetSocketAddress(host, PORT), timeoutMs);
-            return true;
-        } catch (IOException e) {
-            return false;
-        } finally {
-            try {
-                s.close();
-            } catch (IOException ignored) {
-            }
-        }
+        return NodeNet.reach(App.ctx, host, PORT, timeoutMs); // over the mesh's network (USB / the node's WiFi)
     }
 
     /** The radio of the given band ("WIFI_BAND_S1G" for HaLow), or null. */
@@ -245,6 +234,13 @@ public final class OmApi {
             q.write(1); // class IN, unicast response wanted
             byte[] pkt = q.toByteArray();
             s = new DatagramSocket();
+            if (android.os.Build.VERSION.SDK_INT >= 22) { // ask on the mesh's network, not mobile data
+                android.net.Network net = NodeNet.meshNetwork(App.ctx);
+                if (net != null) try {
+                    net.bindSocket(s);
+                } catch (IOException ignored) {
+                }
+            }
             s.setSoTimeout(Math.max(200, timeoutMs / 2));
             InetAddress group = InetAddress.getByName("224.0.0.251");
             long end = System.currentTimeMillis() + timeoutMs;

@@ -6,6 +6,7 @@ import android.app.AlertDialog;
 import android.app.PendingIntent;
 import android.content.BroadcastReceiver;
 import android.content.Context;
+import android.content.DialogInterface;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.SharedPreferences;
@@ -228,6 +229,7 @@ public final class MainActivity extends Activity implements Engine.StatusListene
         outer.addView(content, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1));
         nodeTab = new NodeTab(this);
         meshTab = new MeshTab(this);
+        nodeTab.readIfConnected(); // the screen was rebuilt (rotation, app reopened) while still logged in
         final View[] pages = {nodeTab.view, meshTab.view, root};
         for (View pg : pages) content.addView(pg);
         for (int k = 0; k < 3; k++) {
@@ -389,6 +391,14 @@ public final class MainActivity extends Activity implements Engine.StatusListene
             i.removeExtra("connect");
             connectUsb();
         }
+    }
+
+    static final int REQ_LOCATION = 12;
+
+    @Override
+    public void onRequestPermissionsResult(int code, String[] perms, int[] res) {
+        super.onRequestPermissionsResult(code, perms, res);
+        if (code == REQ_LOCATION && res.length > 0 && res[0] == android.content.pm.PackageManager.PERMISSION_GRANTED && nodeTab != null) nodeTab.locationGranted();
     }
 
     private NodeTab nodeTab;
@@ -694,11 +704,80 @@ public final class MainActivity extends Activity implements Engine.StatusListene
     @Override
     public boolean onCreateOptionsMenu(android.view.Menu m) {
         m.add(0, 1, 0, "About");
+        m.add(0, 2, 1, "Check for updates");
         return true;
+    }
+
+    static final String GITHUB_UPDATES = "https://github.com/yourcommunitycomms/ycc-openmanet-tools/releases/latest/download/";
+
+    /** ⋮ Check for updates: the Advanced page's update server when one is set and answers, else GitHub's latest release. */
+    private void menuUpdate() {
+        save();
+        final String adv = updUrl.getText().toString().trim();
+        final boolean hasAdv = adv.length() > 0 && !Updater.folder(adv).equals(GITHUB_UPDATES);
+        final AlertDialog wait = new AlertDialog.Builder(this).setTitle("Check for updates")
+                .setMessage(hasAdv ? "Asking the update server…" : "Asking GitHub…").setNegativeButton("Close", null).show();
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                String note = "";
+                String base = null;
+                String[] v = null;
+                if (hasAdv) {
+                    v = Updater.check(adv);
+                    if (v != null) base = adv;
+                    else note = "The update server (" + Updater.folder(adv) + ") did not answer, so GitHub was asked instead.\n\n";
+                }
+                if (v == null) {
+                    v = Updater.check(GITHUB_UPDATES);
+                    if (v != null) base = GITHUB_UPDATES;
+                }
+                final String[] got = v;
+                final String from = base == null ? null : base.equals(GITHUB_UPDATES) ? "GitHub (latest release)" : "your update server";
+                final String fromBase = base;
+                final String pre = note;
+                ui.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (isFinishing()) return;
+                        wait.dismiss();
+                        long have = BuildConfig.VERSION_CODE;
+                        AlertDialog.Builder b = new AlertDialog.Builder(MainActivity.this).setTitle("Check for updates");
+                        if (got == null) {
+                            b.setMessage(pre + "Could not reach " + (hasAdv ? "the update server or GitHub" : "GitHub")
+                                    + ". Check the phone has internet (or is on the network with the update server) and try again.")
+                                    .setPositiveButton("OK", null).show();
+                            return;
+                        }
+                        final long n = Long.parseLong(got[0]);
+                        if (n <= have) {
+                            b.setMessage(pre + "Up to date: you have 0.1." + have + ".\nChecked: " + from
+                                    + (n < have ? " (it has 0.1." + n + ")" : "") + ".").setPositiveButton("OK", null).show();
+                            DebugLog.i("Update: up to date (0.1." + have + ") from " + from);
+                            return;
+                        }
+                        b.setMessage(pre + "0.1." + n + " is available from " + from + " (you have 0.1." + have + ").\n\n"
+                                + "Download it and open Android's installer? You tap Install there.")
+                                .setNegativeButton("Not now", null)
+                                .setPositiveButton("Download", new DialogInterface.OnClickListener() {
+                                    @Override
+                                    public void onClick(DialogInterface d, int w) {
+                                        DebugLog.i("Update: downloading 0.1." + n + " from " + from);
+                                        Updater.download(MainActivity.this, fromBase, got[1]);
+                                    }
+                                }).show();
+                    }
+                });
+            }
+        }, "usbnet-update-menu").start();
     }
 
     @Override
     public boolean onOptionsItemSelected(android.view.MenuItem it) {
+        if (it.getItemId() == 2) {
+            menuUpdate();
+            return true;
+        }
         if (it.getItemId() != 1) return super.onOptionsItemSelected(it);
         float dp = getResources().getDisplayMetrics().density;
         LinearLayout box = new LinearLayout(this);

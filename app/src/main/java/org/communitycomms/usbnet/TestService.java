@@ -149,7 +149,7 @@ public final class TestService extends Service {
                 }
                 ChipDriver.sleep(1000);
             }
-            String node = "10.41.224.225";
+            String node = "10.41.0.1";
             if (l == null) sum.append("app link: NO address (").append(e.state).append(")");
             else {
                 node = NetStack.ipStr(l.router != 0 ? l.router : l.server);

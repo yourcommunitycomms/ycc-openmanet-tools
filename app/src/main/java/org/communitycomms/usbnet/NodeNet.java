@@ -174,6 +174,42 @@ public final class NodeNet {
         return null;
     }
 
+    /**
+     * The network the mesh is on: the one holding the connected node's address (My node), else the USB cable's, else
+     * null (the ordinary route, e.g. VPN mode).
+     */
+    static Network meshNetwork(Context c) {
+        if (Build.VERSION.SDK_INT < 21) return null;
+        String h = App.nodeHost;
+        Network n = h != null ? networkFor(c, h) : null;
+        return n != null ? n : ethernet(c);
+    }
+
+    /** Like probe, but a mesh address outside the phone's own subnets goes over the mesh network (not mobile data). */
+    static boolean reach(Context c, String host, int port, int ms) {
+        java.net.Socket s = null;
+        try {
+            Network n = Build.VERSION.SDK_INT >= 21 ? networkFor(c, host) : null;
+            if (n == null && Build.VERSION.SDK_INT >= 21 && privateV4(host)) n = meshNetwork(c);
+            s = n != null && Build.VERSION.SDK_INT >= 21 ? n.getSocketFactory().createSocket() : new java.net.Socket();
+            s.connect(new java.net.InetSocketAddress(host, port), ms);
+            return true;
+        } catch (Exception e) {
+            return false;
+        } finally {
+            try {
+                if (s != null) s.close();
+            } catch (Exception ignored) {
+            }
+        }
+    }
+
+    /** "Ping" without ICMP (apps can't send it): the first of web / SSH / HTTPS that answers, or 0 for none. Not DNS: some networks (and the emulator) answer TCP 53 for any address. */
+    static int answers(Context c, String host) {
+        for (int port : new int[]{80, 22, 443, 8080}) if (reach(c, host, port, 1500)) return port;
+        return 0;
+    }
+
     /** Does host:port accept a connection (over the network that holds it)? */
     static boolean probe(Context c, String host, int port, int ms) {
         java.net.Socket s = null;
@@ -201,9 +237,97 @@ public final class NodeNet {
         return detect(c, false);
     }
 
+    /** The OpenMANET node whose WiFi the phone is on, from the WiFi name "localnet&lt;hostname&gt;", or null (unknown or hidden). */
+    @SuppressWarnings("deprecation")
+    static String wifiNodeName(Context c) {
+        try {
+            android.net.wifi.WifiManager wm = (android.net.wifi.WifiManager) c.getApplicationContext().getSystemService(Context.WIFI_SERVICE);
+            if (wm == null || wm.getConnectionInfo() == null) return null;
+            String s = wm.getConnectionInfo().getSSID();
+            if (s == null) return null;
+            s = s.replace("\"", "");
+            if (s.regionMatches(true, 0, "localnet", 0, 8) && s.length() > 8) return s.substring(8);
+        } catch (RuntimeException ignored) {
+        }
+        return null;
+    }
+
+    /** The raw WiFi name, or null (not on WiFi, or hidden by Android without location permission). */
+    @SuppressWarnings("deprecation")
+    static String wifiSsid(Context c) {
+        try {
+            android.net.wifi.WifiManager wm = (android.net.wifi.WifiManager) c.getApplicationContext().getSystemService(Context.WIFI_SERVICE);
+            if (wm == null || wm.getConnectionInfo() == null) return null;
+            String s = wm.getConnectionInfo().getSSID();
+            if (s == null) return null;
+            s = s.replace("\"", "");
+            return s.length() == 0 || s.equals("<unknown ssid>") ? null : s;
+        } catch (RuntimeException ignored) {
+        }
+        return null;
+    }
+
+    /** {kind, iface, ipv4/prefix, gateway} for WiFi and wired networks the phone is on now. */
+    static java.util.List<String[]> links(Context c) {
+        java.util.List<String[]> out = new java.util.ArrayList<String[]>();
+        if (Build.VERSION.SDK_INT < 21) return out;
+        try {
+            ConnectivityManager cm = (ConnectivityManager) c.getSystemService(Context.CONNECTIVITY_SERVICE);
+            for (Network n : cm.getAllNetworks()) {
+                NetworkCapabilities nc = cm.getNetworkCapabilities(n);
+                if (nc == null) continue;
+                String kind = nc.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ? "wifi" : nc.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) ? "eth"
+                        : nc.hasTransport(NetworkCapabilities.TRANSPORT_VPN) ? "vpn" : nc.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) ? "cell" : null;
+                if (kind == null) continue;
+                LinkProperties lp = cm.getLinkProperties(n);
+                String[] r = {kind, lp == null ? "" : String.valueOf(lp.getInterfaceName()), "", ""};
+                if (lp != null) {
+                    for (LinkAddress la : lp.getLinkAddresses())
+                        if (la.getAddress() instanceof Inet4Address) r[2] = la.getAddress().getHostAddress();
+                    for (RouteInfo ri : lp.getRoutes())
+                        if (ri.getGateway() instanceof Inet4Address && !ri.getGateway().isAnyLocalAddress()) {
+                            r[3] = ri.getGateway().getHostAddress();
+                            break;
+                        }
+                }
+                out.add(r);
+            }
+        } catch (RuntimeException ignored) {
+        }
+        return out;
+    }
+    /** The DHCP server that gave the phone its WiFi address (the node it is on), as text, or null. */
+    @SuppressWarnings("deprecation")
+    static String wifiDhcpServer(Context c) {
+        try {
+            android.net.wifi.WifiManager wm = (android.net.wifi.WifiManager) c.getApplicationContext().getSystemService(Context.WIFI_SERVICE);
+            if (wm == null || wm.getDhcpInfo() == null) return null;
+            int a = wm.getDhcpInfo().serverAddress;
+            if (a == 0) return null;
+            String ip = (a & 0xff) + "." + (a >> 8 & 0xff) + "." + (a >> 16 & 0xff) + "." + (a >>> 24);
+            return privateV4(ip) ? ip : null;
+        } catch (RuntimeException ignored) {
+        }
+        return null;
+    }
+
+    /** Every address the last detect() looked at: {address, how}. */
+    static volatile java.util.List<String[]> lastCands = new java.util.ArrayList<String[]>();
+
     /** strict: only a node with openmanetd (port 8080) or openmanet.local counts, and nothing is logged (the background scan). */
     public static String[] detect(Context c, boolean strict) {
         java.util.List<String[]> cand = new java.util.ArrayList<String[]>();
+        // WiFi: the node the phone is ON comes first. Its own name from the WiFi name (OpenMANET APs are
+        // "localnet<hostname>", readable only on older Androids), then the node that gave the phone its address (DHCP
+        // server). The WiFi route's gateway can be another node (the gateway's DHCP may answer over the mesh), which
+        // would connect to a node the phone is not on.
+        String ap = wifiNodeName(c);
+        if (ap != null) {
+            String m = OmApi.mdnsLookup(ap, 1500);
+            if (m != null) cand.add(new String[]{m, ap + "'s WiFi"});
+        }
+        String srv = wifiDhcpServer(c);
+        if (srv != null) cand.add(new String[]{srv, "WiFi (DHCP server)"});
         if (Build.VERSION.SDK_INT >= 21) {
             ConnectivityManager cm = (ConnectivityManager) c.getSystemService(Context.CONNECTIVITY_SERVICE);
             for (int pass = 0; pass < 2; pass++)
@@ -225,6 +349,7 @@ public final class NodeNet {
         NetStack s = Engine.get().stack();
         NetStack.Lease l = s == null ? null : s.lease();
         if (l != null) cand.add(new String[]{NetStack.ipStr(l.router != 0 ? l.router : l.server), "VPN link"});
+        lastCands = new java.util.ArrayList<String[]>(cand);
         for (int port : strict ? new int[]{OmApi.PORT} : new int[]{OmApi.PORT, 80})
             for (String[] x : cand) {
                 if (privateV4(x[0]) && probe(c, x[0], port, 1500)) {

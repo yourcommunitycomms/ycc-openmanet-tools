@@ -77,7 +77,7 @@ public final class NativeTest {
                 if (r.getGateway() instanceof Inet4Address && !r.getGateway().isAnyLocalAddress()) node = r.getGateway().getHostAddress();
             for (InetAddress dns : lp.getDnsServers()) if (dns instanceof Inet4Address && node == null) node = dns.getHostAddress();
         }
-        if (node == null) node = "10.41.224.225";
+        if (node == null) node = "10.41.0.1";
         String bound = get(eth, "http://" + node + "/");
         String plain = get(null, "http://" + node + "/");
         DebugLog.i("Native: GET http://" + node + "/ through the Ethernet network: " + bound);
