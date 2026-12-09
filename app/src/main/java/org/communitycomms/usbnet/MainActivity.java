@@ -62,9 +62,26 @@ public final class MainActivity extends Activity implements Engine.StatusListene
             } else if (UsbManager.ACTION_USB_DEVICE_ATTACHED.equals(a)) {
                 DebugLog.i(d == null ? "USB device plugged in" : String.format("USB device plugged in: %04x:%04x", d.getVendorId(), d.getProductId()));
                 refresh();
+                if (nodeTab != null) {
+                    nodeTab.lookOnce();
+                    // the node's wired link and address take a while after plugging in: two one-off looks, no timer
+                    for (int ms : new int[]{10000, 25000})
+                        ui.postDelayed(new Runnable() {
+                            @Override
+                            public void run() {
+                                nodeTab.lookOnce();
+                            }
+                        }, ms);
+                }
                 if (Engine.isOurs(d) && !Engine.get().running()) plugged();
             } else if (UsbManager.ACTION_USB_DEVICE_DETACHED.equals(a) && Engine.isOurs(d)) {
                 DebugLog.i("USB device unplugged");
+                if (nodeTab != null) ui.postDelayed(new Runnable() {
+                    @Override
+                    public void run() {
+                        nodeTab.lookOnce();
+                    }
+                }, 1500);
                 UsbVpnService.stopIt();
                 new Thread(new Runnable() {
                     @Override
@@ -674,6 +691,7 @@ public final class MainActivity extends Activity implements Engine.StatusListene
     protected void onResume() {
         super.onResume();
         refresh();  // a node plugged in while the app was in the background
+        if (nodeTab != null) nodeTab.lookOnce(); // page load: look for the node once
         ui.removeCallbacks(tick);
         ui.postDelayed(tick, 3000);
     }

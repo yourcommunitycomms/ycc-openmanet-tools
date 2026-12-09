@@ -884,10 +884,15 @@ final class NodeTab {
         return " via " + v;
     }
 
-    /** Called every few seconds while the app is open: looks for the node again every 15 s while disconnected. */
+    /** Called every few seconds while the app is open: only the local status (no network traffic). */
     void tick() {
         showLink();
-        if (App.ubus == null && !scanning && busyText == null && System.currentTimeMillis() - lastScan > 15000) rescan();
+    }
+
+    /** Page opened, or a USB device plugged in / out: look for the node once (no timer; ⟳ looks again). */
+    void lookOnce() {
+        showLink();
+        if (App.ubus == null && !scanning && busyText == null) rescan();
     }
 
     private void rescan() {
